@@ -120,7 +120,7 @@ export function PostEditForm({ post, onSaved, onCancel }: { post: PostView; onSa
     setSaving(true);
     try {
       onSaved(await api<PostView>(`/posts/${post.id}`, { method: "PATCH", body: input }));
-      toast.success("Post updated");
+      toast.success(post.isRepost ? "Repost updated" : "Post updated");
     } catch (e) {
       if (e instanceof ApiError && e.fields) {
         const mapped: FieldErrors = {};
@@ -154,15 +154,22 @@ export function PostEditForm({ post, onSaved, onCancel }: { post: PostView; onSa
         <ArticleEditor value={body} onChange={setBody} error={errors.text} mentions={post.mentions} compact label="Edit article text" />
       ) : (
         <div className="flex flex-col gap-1.5">
-          <label htmlFor={`${id}-edit`} className={post.type === "standard" ? "sr-only" : "text-label text-body"}>
-            {post.type === "question" ? "Your question" : post.type === "celebration" ? "The story" : post.type === "request" ? "Details" : "Edit your post"}
-          </label>
+          {post.isRepost ? (
+            <label htmlFor={`${id}-edit`} className="text-sm font-medium text-ink">
+              Add your thoughts <span className="font-normal text-secondary">(optional)</span>
+            </label>
+          ) : (
+            <label htmlFor={`${id}-edit`} className={post.type === "standard" ? "sr-only" : "text-label text-body"}>
+              {post.type === "question" ? "Your question" : post.type === "celebration" ? "The story" : post.type === "request" ? "Details" : "Edit your post"}
+            </label>
+          )}
           <textarea
             id={`${id}-edit`}
             value={body}
             autoFocus={post.type === "standard" || post.type === "question"}
             onChange={(event) => setBody(event.target.value)}
             maxLength={max}
+            placeholder={post.isRepost ? "Why does this matter to your network?" : undefined}
             rows={Math.min(12, Math.max(3, body.split("\n").length + 1))}
             aria-invalid={errors.text ? true : undefined}
             aria-describedby={errors.text ? `${id}-text-error` : undefined}

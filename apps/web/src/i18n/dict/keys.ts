@@ -4893,4 +4893,6 @@ export const KEYS: readonly string[] = [
   "Charter Mission staff review applications to imported listings in the admin console.",
   "Application sent. We’ll notify you when there’s a decision.",
   "The poster can see your profile and what you sent. We’ll notify you when they make a decision.",
+  "Edit repost",
+  "Repost updated",
 ];

@@ -4895,4 +4895,6 @@ export const ar: Dict = {
   "Charter Mission staff review applications to imported listings in the admin console.": "يراجع فريق Charter Mission طلبات الإعلانات المستوردة في لوحة الإدارة.",
   "Application sent. We’ll notify you when there’s a decision.": "تم إرسال طلبك. سنُعلمك عند اتخاذ قرار.",
   "The poster can see your profile and what you sent. We’ll notify you when they make a decision.": "يمكن لصاحب الإعلان رؤية ملفك الشخصي وما أرسلته. سنُعلمك عندما يتخذ قراره.",
+  "Edit repost": "تعديل إعادة النشر",
+  "Repost updated": "حُدّثت إعادة النشر",
 };

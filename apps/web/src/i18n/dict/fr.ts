@@ -4895,4 +4895,6 @@ export const fr: Dict = {
   "Charter Mission staff review applications to imported listings in the admin console.": "L’équipe Charter Mission examine les candidatures aux annonces importées dans la console d’administration.",
   "Application sent. We’ll notify you when there’s a decision.": "Candidature envoyée. Nous vous préviendrons dès qu’une décision sera prise.",
   "The poster can see your profile and what you sent. We’ll notify you when they make a decision.": "L’auteur de l’annonce voit votre profil et ce que vous avez envoyé. Nous vous préviendrons dès qu’il aura pris sa décision.",
+  "Edit repost": "Modifier la republication",
+  "Repost updated": "Republication mise à jour",
 };

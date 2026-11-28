@@ -170,6 +170,23 @@ describe('Posts, comments, reactions, polls and bookmarks', () => {
   });
 
   describe('reposts', () => {
+    it('a repost’s own words can be edited, added and cleared by its author only', async () => {
+      const a = await createMember(t);
+      const b = await createMember(t);
+      const original = await createPost(a, 'The original post');
+      const bare = await createPost(b, '', { repostOfId: original.id });
+      const withThoughts = (await b.patch(`/posts/${bare.id}`, { body: 'Now with my thoughts #AfCFTA' }).expect(200)).body;
+      expect(withThoughts).toMatchObject({ body: 'Now with my thoughts #AfCFTA', isRepost: true, editedAt: expect.any(String) });
+      expect(withThoughts.repostOf.id).toBe(original.id);
+      expect(withThoughts.viewer.canEdit).toBe(true);
+      // Back to a bare repost: the reposted post is enough for it to stand on.
+      const cleared = (await b.patch(`/posts/${bare.id}`, { body: '' }).expect(200)).body;
+      expect(cleared).toMatchObject({ body: '', isRepost: true });
+      expect(cleared.repostOf.id).toBe(original.id);
+      await a.patch(`/posts/${bare.id}`, { body: 'Not mine to edit' }).expect(403);
+      expect((await postRow(t, original.id)).repostCount).toBe(1);
+    });
+
     it('reposting a repost points at the original and counts once per member', async () => {
       const a = await createMember(t);
       const b = await createMember(t);

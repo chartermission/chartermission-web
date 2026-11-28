@@ -199,9 +199,10 @@ export function PostCard({
     ...(guest ? [] : [{ label: "Send in a message", icon: "send" as const, onSelect: () => openSendInMessage({ type: post.type === "article" ? "article" : "post", key: post.id }) }]),
     ...(extraMenu?.(post) ?? []),
   ];
-  if (post.viewer.canEdit && !post.isRepost) {
+  if (post.viewer.canEdit) {
     menu.push({
-      label: "Edit post",
+      // A repost's own words (the author's thoughts above the reposted post) can be edited too.
+      label: post.isRepost ? "Edit repost" : "Edit post",
       icon: "message",
       onSelect: () => {
         setEditing(true);
@@ -638,7 +639,7 @@ export function PostCard({
               {postedOwnOpportunity(post) ? "Posted an opportunity" : "Shared an opportunity"}
             </p>
           )}
-          {post.isRepost && !post.body && (
+          {post.isRepost && !post.body && !editing && (
             <p className="-mt-1 flex items-center gap-1.5 text-xs text-secondary">
               <Icon name="repeat" size={14} />
               Reposted
