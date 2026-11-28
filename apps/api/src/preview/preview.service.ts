@@ -1,13 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { LinkPreviewInfo } from '@chartermission/contracts';
 import { InjectDb, type Db } from '../db/db.module.js';
-import { chapters, events, groups, initiatives, memberProfiles, opportunities, pages, postAttachments, posts, users } from '../db/schema.js';
+import { chapters, events, files, groups, initiatives, memberProfiles, opportunities, pages, postAttachments, posts, users } from '../db/schema.js';
 import { MediaService } from '../media/media.service.js';
 import { openPublicGroupSql } from '../groups/group-access.js';
 
-/** Where a preview picture comes from: a stored upload (served by /public/preview-image) or an outside address. */
-type Picture = { kind: 'file'; route: string; fileId: string } | { kind: 'url'; url: string };
+/**
+ * Where a preview picture comes from: a stored upload (served by /public/preview-image) or an outside
+ * address. `video`: the upload is a video, shown as its still frame with a play button on it.
+ */
+type Picture = { kind: 'file'; route: string; fileId: string; video?: boolean } | { kind: 'url'; url: string };
 
 const ACTIVE = ['active', 'unverified'];
 const clip = (text: string | null | undefined, max = 200) => {
@@ -21,8 +24,10 @@ const clip = (text: string | null | undefined, max = 200) => {
  *  - a member: name and photo (the headline only when the profile is public);
  *  - chapters, published events, live pages, open opportunities and visible initiatives: their title, summary and picture;
  *  - groups (public and private ones are both listed): their name, tagline and picture, never their posts;
- *  - posts and articles: the first picture (a repost's original when it has none of its own),
- *    else the page's or author's picture, and the start of the text. Hidden posts and posts in private,
+ *  - posts and articles: the first picture, or for a video post a still frame of the video with a
+ *    play button (uploads) or the video site's own thumbnail (YouTube and other embedded links); a
+ *    repost's original when it has none of its own; else the page's or author's picture; and the
+ *    start of the text. Hidden posts and posts in private,
  *    suspended or deleted groups get nothing.
  * Pictures are re-checked against the same rules when the bot fetches them.
  */
@@ -59,10 +64,10 @@ export class PreviewService {
     }
   }
 
-  /** The stored file behind a preview picture, if the rules still allow it. */
-  async pictureFile(kind: string, key: string): Promise<string | null> {
+  /** The stored file behind a preview picture, if the rules still allow it. `video`: use its still frame. */
+  async pictureFile(kind: string, key: string): Promise<{ fileId: string; video: boolean } | null> {
     const picture = await this.picture(kind, key);
-    return picture?.kind === 'file' ? picture.fileId : null;
+    return picture?.kind === 'file' ? { fileId: picture.fileId, video: !!picture.video } : null;
   }
 
   private out(title: string, description: string, picture: Picture | null): LinkPreviewInfo {
@@ -71,7 +76,7 @@ export class PreviewService {
       description: clip(description, 220),
       // Versioned by the file: when the picture changes (a new photo, a replaced certificate), its
       // address changes too, so WhatsApp, LinkedIn and CDNs don't keep showing a cached old one.
-      image: picture ? (picture.kind === 'url' ? picture.url : `${picture.route}?v=${picture.fileId.slice(0, 8)}`) : null,
+      image: picture ? (picture.kind === 'url' ? picture.url : `${picture.route}?v=${picture.fileId.slice(0, 8)}${picture.video ? 'v' : ''}`) : null,
     };
   }
 
@@ -247,7 +252,17 @@ export class PreviewService {
   private async postBase(id: string) {
     if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
     const [row] = await this.db
-      .select({ id: posts.id, body: posts.body, type: posts.type, details: posts.details, authorId: posts.authorId, pageId: posts.pageId, repostOfId: posts.repostOfId, authorStatus: users.status })
+      .select({
+        id: posts.id,
+        body: posts.body,
+        type: posts.type,
+        details: posts.details,
+        authorId: posts.authorId,
+        pageId: posts.pageId,
+        repostOfId: posts.repostOfId,
+        linkPreview: posts.linkPreview,
+        authorStatus: users.status,
+      })
       .from(posts)
       .innerJoin(users, eq(users.id, posts.authorId))
       .where(
@@ -279,25 +294,50 @@ export class PreviewService {
     return null;
   }
 
+  /** The post's uploaded video, once it has been converted and has its still frame. */
+  private async firstVideo(postId: string) {
+    const [row] = await this.db
+      .select({ id: files.id })
+      .from(postAttachments)
+      .innerJoin(files, eq(files.id, postAttachments.fileId))
+      .where(and(eq(postAttachments.postId, postId), eq(postAttachments.kind, 'video'), eq(files.scanStatus, 'clean'), isNotNull(files.posterKey)))
+      .orderBy(asc(postAttachments.position))
+      .limit(1);
+    return row?.id ?? null;
+  }
+
+  /** What a post shows of its own: its first picture, else its video's still frame, else an embedded video's thumbnail. */
+  private async ownPicture(key: string, post: { id: string; linkPreview: unknown }): Promise<Picture | null> {
+    const image = await this.firstImage(post.id);
+    if (image) return this.file('post', key, image);
+    const video = await this.firstVideo(post.id);
+    if (video) return { kind: 'file', route: `/public/preview-image/post/${encodeURIComponent(key)}`, fileId: video, video: true };
+    // A YouTube (or other supported) video link: the site's own thumbnail, which already reads as a video.
+    const link = post.linkPreview as { imageUrl?: unknown; embed?: unknown } | null;
+    if (link?.embed && typeof link.imageUrl === 'string' && /^https:\/\//.test(link.imageUrl)) return { kind: 'url', url: link.imageUrl };
+    return null;
+  }
+
   private async postRow(id: string) {
     const post = await this.postBase(id);
     if (!post) return null;
     const original = post.repostOfId ? await this.postBase(post.repostOfId) : null;
-    let fileId = (await this.firstImage(post.id)) ?? (original ? await this.firstImage(original.id) : null);
+    const own = (await this.ownPicture(post.id, post)) ?? (original ? await this.ownPicture(post.id, original) : null);
+    let fileId: string | null = null;
     let author = '';
     if (post.pageId) {
       const [page] = await this.db.select({ name: pages.name, logo: pages.logoFileId, cover: pages.coverFileId }).from(pages).where(eq(pages.id, post.pageId)).limit(1);
       author = page?.name ?? '';
-      if (!fileId && page) fileId = (await this.clean(page.logo)) ?? (await this.clean(page.cover));
+      if (!own && page) fileId = (await this.clean(page.logo)) ?? (await this.clean(page.cover));
     } else {
       const [profile] = await this.db.select({ name: memberProfiles.displayName, avatar: memberProfiles.avatarFileId }).from(memberProfiles).where(eq(memberProfiles.userId, post.authorId)).limit(1);
       author = profile?.name ?? '';
-      if (!fileId && profile) fileId = await this.clean(profile.avatar);
+      if (!own && profile) fileId = await this.clean(profile.avatar);
     }
     const details = (post.details ?? {}) as { title?: unknown; subtitle?: unknown };
     const article = post.type === 'article' && typeof details.title === 'string' ? { title: details.title, subtitle: typeof details.subtitle === 'string' ? details.subtitle : null } : null;
     const body = post.body.trim() || original?.body.trim() || '';
-    return { author, article, body, reposted: !!original && !post.body.trim(), picture: this.file('post', post.id, fileId) };
+    return { author, article, body, reposted: !!original && !post.body.trim(), picture: own ?? this.file('post', post.id, fileId) };
   }
 
   private async post(id: string) {

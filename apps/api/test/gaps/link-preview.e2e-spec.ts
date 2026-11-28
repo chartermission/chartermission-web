@@ -54,6 +54,17 @@ describe('Link previews', () => {
     await t.http().get(`/api/v1/public/preview-image/post/${hidden.id}`).expect(404);
   });
 
+  it('a post with an embedded video link shows the video’s own thumbnail', async () => {
+    const author = await createMember(t, { name: 'Video Sharer' });
+    const url = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    const post = (await author.post('/posts', { body: `Worth watching ${url}` }).expect(201)).body;
+    expect(post.linkPreview.embed).toBeTruthy();
+    const preview = (await t.http().get('/api/v1/public/preview').query({ path: `/posts/${post.id}` }).expect(200)).body;
+    expect(preview.title).toBe('Video Sharer on Charter Mission');
+    expect(preview.image).toBe(post.linkPreview.imageUrl);
+    expect(preview.image).toMatch(/^https:\/\//);
+  });
+
   it('initiatives show their title, summary and cover; hidden or deleted ones show nothing', async () => {
     const lead = await createMember(t, { name: 'Initiative Lead' });
     const insert = async (slug: string, extra: Partial<typeof s.initiatives.$inferInsert> = {}) =>

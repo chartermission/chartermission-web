@@ -9,6 +9,7 @@ import { createMember, createTestApp, s, type TestApp } from '../helpers.js';
 import { canRemux, ffmpegPaths, probeVideo, remuxVideo, transcodeVideo } from '../../src/media/video.js';
 import { SettingsService } from '../../src/infra/settings.service.js';
 import { StoriesService } from '../../src/stories/stories.service.js';
+import { MediaService } from '../../src/media/media.service.js';
 import { createPost, follow, uploadBytes } from './social-helpers.js';
 
 type Member = Awaited<ReturnType<typeof createMember>>;
@@ -128,6 +129,25 @@ describe('Video posts, media settings and stories', () => {
     const post = await createPost(m, 'Watch this', { attachmentIds: [id] });
     expect(post.attachments).toEqual([expect.objectContaining({ id, kind: 'video', posterUrl: expect.stringContaining('/poster') })]);
     expect(post.status).toBe('published');
+
+    // Shared in WhatsApp or another chat: the link preview is the video's still frame with a play button.
+    const preview = (await t.http().get('/api/v1/public/preview').query({ path: `/posts/${post.id}` }).expect(200)).body;
+    expect(preview.image).toMatch(new RegExp(`^/public/preview-image/post/${post.id}\\?v=[0-9a-f]{8}v$`));
+    const thumb = await t.http().get(`/api/v1${preview.image}`).buffer(true).expect(200);
+    expect(thumb.headers['content-type']).toBe('image/jpeg');
+    const shown = await sharp(thumb.body as Buffer).raw().toBuffer({ resolveWithObject: true });
+    expect([shown.info.width, shown.info.height]).toEqual([1200, 630]);
+    // The white triangle of the play button sits in the middle (the test clip isn't white there).
+    const middle = (315 * shown.info.width + 605) * shown.info.channels;
+    expect(Math.min(shown.data[middle]!, shown.data[middle + 1]!, shown.data[middle + 2]!)).toBeGreaterThan(225);
+    // The bare still is still served to signed-in members as the player's poster.
+    expect((await t.app.get(MediaService).find(id))!.posterKey).toBeTruthy();
+    // A repost of the video post shows the same still.
+    const other = await createMember(t);
+    const repost = await createPost(other, '', { repostOfId: post.id });
+    const re = (await t.http().get('/api/v1/public/preview').query({ path: `/posts/${repost.id}` }).expect(200)).body;
+    expect(re.image).toMatch(new RegExp(`^/public/preview-image/post/${repost.id}\\?v=[0-9a-f]{8}v$`));
+    await t.http().get(`/api/v1${re.image}`).expect(200);
   });
 
   it('repackages web-ready videos without re-encoding and caps big ones at 720p / 30 fps', async (ctx) => {
