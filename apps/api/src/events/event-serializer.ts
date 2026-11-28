@@ -4,6 +4,7 @@ import type {
   AgendaItem,
   ChapterRef,
   EventCategory,
+  EventDate,
   EventDetail,
   EventHost,
   EventLocation,
@@ -17,7 +18,8 @@ import { InjectDb, type Db } from '../db/db.module.js';
 import { bookmarks, chapters, countries, eventCategories, eventRegistrations, eventSpeakers, events, files } from '../db/schema.js';
 import { MembersService, mediaUrl } from '../core/members.service.js';
 import { decrypt } from '../common/crypto.js';
-import { canManage, type EventRow, type EventViewer } from './event-access.js';
+import { canManage, canSee, type EventRow, type EventViewer } from './event-access.js';
+import { nextInSeries } from './event-util.js';
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
@@ -30,6 +32,8 @@ interface Batch {
   cleanCovers: Set<string>;
   registrations: Map<string, { status: RegistrationStatus; position: number | null }>;
   saved: Set<string>;
+  /** Per series: how many dates it has and how many are still to come, for everyone and for its hosts. */
+  series: Map<string, { total: number; upcoming: number; publicTotal: number; publicUpcoming: number }>;
 }
 
 export function locationOf(row: EventRow, countryName: (code: string) => string): EventLocation {
@@ -84,6 +88,22 @@ export class EventSerializer {
             .where(and(eq(bookmarks.userId, viewer.user.id), eq(bookmarks.targetType, 'event'), inArray(bookmarks.targetId, ids)))
         : Promise.resolve([]),
     ]);
+    const seriesIds = [...new Set(rows.map((r) => r.seriesId).filter((x): x is string => !!x))];
+    const live = sql`${events.endsAt} >= now() and ${events.cancelledAt} is null`;
+    const open = sql`${events.status} in ('published','archived')`;
+    const seriesRows = seriesIds.length
+      ? await this.db
+          .select({
+            id: events.seriesId,
+            total: sql<number>`count(*)::int`,
+            upcoming: sql<number>`count(*) filter (where ${live})::int`,
+            publicTotal: sql<number>`count(*) filter (where ${open})::int`,
+            publicUpcoming: sql<number>`count(*) filter (where ${open} and ${live})::int`,
+          })
+          .from(events)
+          .where(inArray(events.seriesId, seriesIds))
+          .groupBy(events.seriesId)
+      : [];
     const codes = [...new Set(rows.map((r) => r.countryCode).filter((x): x is string => !!x))];
     const names = codes.length
       ? await this.db.select({ code: countries.code, name: countries.name }).from(countries).where(inArray(countries.code, codes))
@@ -96,6 +116,7 @@ export class EventSerializer {
       cleanCovers: new Set(covers.map((c) => c.id)),
       registrations: regs,
       saved: new Set(saved.map((s) => s.id)),
+      series: new Map(seriesRows.map((r) => [r.id!, r])),
     };
   }
 
@@ -141,6 +162,9 @@ export class EventSerializer {
     const reg = b.registrations.get(row.id);
     const internal = row.registrationMode === 'internal';
     const capacity = internal ? row.capacity : null;
+    const counts = row.seriesId ? b.series.get(row.seriesId) : undefined;
+    // Hosts and reviewers count every date (drafts too); everyone else the public ones.
+    const insider = canManage(row, viewer) || !!viewer?.user.permissions.has('event.review');
     return {
       id: row.id,
       slug: row.slug,
@@ -165,6 +189,16 @@ export class EventSerializer {
       cancelledAt: iso(row.cancelledAt),
       featured: row.featured,
       past: row.endsAt.getTime() < now.getTime(),
+      series:
+        row.seriesId && counts
+          ? {
+              id: row.seriesId,
+              kind: row.seriesKind === 'weekly' ? 'weekly' : 'dates',
+              everyWeeks: row.seriesKind === 'weekly' ? (row.seriesEveryWeeks ?? 1) : null,
+              total: insider ? counts.total : counts.publicTotal,
+              upcoming: insider ? counts.upcoming : counts.publicUpcoming,
+            }
+          : null,
       viewer: {
         status: reg?.status ?? null,
         waitlistPosition: reg?.status === 'waitlisted' ? (reg.position ?? null) : null,
@@ -244,11 +278,33 @@ export class EventSerializer {
       review: manage
         ? { submittedAt: iso(row.submittedAt), reviewedAt: iso(row.reviewedAt), note: row.reviewNote, publishedAt: iso(row.publishedAt) }
         : null,
+      dates: await this.dates(row, viewer, now),
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
     if (opts.related) detail.related = await this.related(row, viewer, now);
     return detail;
+  }
+
+  /** Every date of the event's series the viewer may see, by start time; empty for an event that happens once. */
+  private async dates(row: EventRow, viewer: EventViewer | undefined, now: Date): Promise<EventDate[]> {
+    if (!row.seriesId) return [];
+    const rows = (await this.db.select().from(events).where(eq(events.seriesId, row.seriesId)).orderBy(asc(events.startsAt), asc(events.id)).limit(200)).filter((r) =>
+      canSee(r, viewer),
+    );
+    const mine = viewer && rows.length ? await this.viewerRegistrations(viewer.user.id, rows.map((r) => r.id)) : new Map<string, { status: RegistrationStatus }>();
+    return rows.map((r) => ({
+      id: r.id,
+      slug: r.slug,
+      startsAt: r.startsAt.toISOString(),
+      endsAt: r.endsAt.toISOString(),
+      status: r.status as EventDate['status'],
+      cancelledAt: iso(r.cancelledAt),
+      past: r.endsAt.getTime() < now.getTime(),
+      registrationOpen: registrationOpen(r, now),
+      spotsLeft: r.registrationMode === 'internal' && r.capacity !== null ? Math.max(0, r.capacity - r.registeredCount) : null,
+      viewerStatus: mine.get(r.id)?.status ?? null,
+    }));
   }
 
   /** Up to 3 upcoming public events in the same category or from the same host. */
@@ -265,7 +321,18 @@ export class EventSerializer {
     const rows = await this.db
       .select()
       .from(events)
-      .where(and(eq(events.status, 'published'), sql`${events.cancelledAt} is null`, gt(events.endsAt, now), ne(events.id, row.id), match))
+      .where(
+        and(
+          eq(events.status, 'published'),
+          sql`${events.cancelledAt} is null`,
+          gt(events.endsAt, now),
+          ne(events.id, row.id),
+          // Not the other dates of this event (the page lists them), and other recurring events once.
+          row.seriesId ? sql`${events.seriesId} is distinct from ${row.seriesId}::uuid` : undefined,
+          nextInSeries(now, 'public'),
+          match,
+        ),
+      )
       .orderBy(asc(events.startsAt))
       .limit(3);
     return this.summaries(rows, viewer, now);

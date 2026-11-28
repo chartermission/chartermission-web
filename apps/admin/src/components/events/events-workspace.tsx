@@ -204,7 +204,7 @@ export function EventsWorkspace({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [patches, setPatches] = useState<Record<string, EventPatch>>({});
   const [saving, setSaving] = useState<string | null>(null);
-  const [pending, setPending] = useState<{ action: EventAction; event: Pick<AdminEventRow, "id" | "title"> } | null>(null);
+  const [pending, setPending] = useState<{ action: EventAction; event: Pick<AdminEventRow, "id" | "title">; waiting?: number } | null>(null);
   const [query, setQuery] = useState(view.q ?? "");
   const detailRef = useRef<HTMLDivElement>(null);
   const lastDetailId = useRef<string | null>(detail?.id ?? null);
@@ -469,6 +469,7 @@ export function EventsWorkspace({
                                 {row.featured && (
                                   <Icon name="flame" size={14} className="shrink-0 text-accent" label="Featured" />
                                 )}
+                                {row.series && <Icon name="repeat" size={14} className="shrink-0 text-secondary" label={t("Recurring event: {count} dates", { count: row.series.total })} />}
                               </span>
                               <span className="truncate text-xs text-secondary">
                                 {row.format === "online" ? "Online" : `${EVENT_FORMAT_LABELS[row.format]} · ${row.location.shortLabel}`} · {hostName(row.host)}
@@ -550,7 +551,14 @@ export function EventsWorkspace({
               canFeature={canFeature}
               busy={detailBusy}
               hydrated={hydrated}
-              onAction={(action) => setPending({ action, event: { id: shownDetail.id, title: shownDetail.title } })}
+              onAction={(action) =>
+                setPending({
+                  action,
+                  event: { id: shownDetail.id, title: shownDetail.title },
+                  // A review decision covers every date of a recurring event that is waiting with it.
+                  waiting: shownDetail.status === "pending_review" ? shownDetail.dates.filter((d) => d.status === "pending_review").length : 0,
+                })
+              }
             />
           ) : detailError ? (
             <div id={`${ids}-detail`} className="rounded-card border border-line bg-card">
@@ -579,6 +587,12 @@ export function EventsWorkspace({
             <>
               <p className="mb-1 line-clamp-2 font-medium text-ink">{pending.event.title}</p>
               <p>{copy.description}</p>
+              {(pending.waiting ?? 0) > 1 && (pending.action === "approve" || pending.action === "request_changes" || pending.action === "reject") && (
+                <p className="mt-2 flex items-start gap-1.5 text-sm text-body">
+                  <Icon name="repeat" size={14} className="mt-0.5 shrink-0 text-secondary" />
+                  {t("This is a recurring event. Your decision covers all {count} dates waiting for review.", { count: pending.waiting ?? 0 })}
+                </p>
+              )}
             </>
           }
           confirmLabel={copy.confirmLabel}

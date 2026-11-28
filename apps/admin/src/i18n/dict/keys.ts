@@ -2885,4 +2885,11 @@ export const KEYS: readonly string[] = [
   "Fix the highlighted fields to save this opportunity.",
   "“{title}” updated.",
   "The opportunity couldn’t be loaded.",
+  "This is a recurring event. Your decision covers all {count} dates waiting for review.",
+  "Recurring event: {count} dates",
+  "Repeats every {count} weeks · {dates} dates",
+  "Repeats every week · {dates} dates",
+  "Repeats on {dates} dates",
+  "This date",
+  "Each date is listed and takes registrations on its own. A review decision covers every date waiting for review.",
 ];

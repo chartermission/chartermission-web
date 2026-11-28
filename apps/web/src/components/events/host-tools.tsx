@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
-import { CancelEventInput, SubmitForReviewInput, type ConversationView, type EventDetail } from "@chartermission/contracts";
+import { CancelEventInput, EVENT_MAX_SERIES_DATES, SubmitForReviewInput, type ConversationView, type EventDetail } from "@chartermission/contracts";
 import { Button, Icon, Panel, buttonClasses, cn, type IconName } from "@chartermission/ui";
 import { inputClasses } from "@/components/auth/fields";
 import { ConfirmDialog } from "@/components/social/confirm-dialog";
@@ -12,8 +12,10 @@ import { ErrorNotice } from "@/components/social/errors";
 import { toast } from "@/components/social/toast";
 import { api } from "@/lib/api/client";
 import { LifecycleChip } from "./event-meta";
+import { AddDatesDialog } from "./series";
+import { formatDay } from "./time";
 import { canEditEvent } from "./rules";
-import { useT } from "@/i18n/client";
+import { useIntlTag, useT } from "@/i18n/client";
 
 const SUBMITTABLE = new Set<EventDetail["status"]>(["draft", "changes_requested", "rejected", "unpublished"]);
 
@@ -73,7 +75,10 @@ export function HostStatusBanner({ event, canPublishDirectly }: { event: EventDe
 }
 
 function SubmitDialog({ event, canPublishDirectly, onClose }: { event: EventDetail; canPublishDirectly: boolean; onClose: () => void }) {
+  const t = useT();
   const router = useRouter();
+  // A recurring event goes as a whole: every date that isn't live yet.
+  const together = event.dates.filter((d) => SUBMITTABLE.has(d.status) && !d.cancelledAt && !d.past).length;
   const id = useId();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -98,7 +103,15 @@ function SubmitDialog({ event, canPublishDirectly, onClose }: { event: EventDeta
   return (
     <Dialog
       title={canPublishDirectly ? "Publish this event?" : "Submit for review?"}
-      description={canPublishDirectly ? "It goes live on Events straight away." : "The team checks events before they appear in listings, usually within a day."}
+      description={
+        together > 1
+          ? canPublishDirectly
+            ? t("All {count} dates go live on Events straight away.", { count: together })
+            : t("All {count} dates are submitted together. The team checks events before they appear in listings, usually within a day.", { count: together })
+          : canPublishDirectly
+            ? "It goes live on Events straight away."
+            : "The team checks events before they appear in listings, usually within a day."
+      }
       onClose={onClose}
       width={480}
       footer={
@@ -134,16 +147,20 @@ function CancelEventDialog({ event, onClose }: { event: EventDetail; onClose: ()
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const people = event.registeredCount + event.waitlistCount;
+  const intl = useIntlTag();
+  /** Later dates of the series that are live and still to come. */
+  const later = event.dates.filter((d) => d.startsAt > event.startsAt && d.status === "published" && !d.cancelledAt && !d.past).length;
+  const [scope, setScope] = useState<"this" | "series">("this");
 
   async function submit(target: HTMLElement) {
-    const parsed = CancelEventInput.safeParse({ reason });
+    const parsed = CancelEventInput.safeParse({ reason, scope: later ? scope : "this" });
     if (!parsed.success) return setFieldError(parsed.error.issues[0]?.message ?? "Tell registrants why");
     setFieldError(null);
     setBusy(true);
     setError(null);
     try {
       await api<EventDetail>(`/events/${event.id}/cancel`, { method: "POST", body: parsed.data });
-      toast.success("Event cancelled. Registrants have been notified.");
+      toast.success(later && scope === "series" ? t("{count} dates cancelled. Registrants have been notified.", { count: later + 1 }) : "Event cancelled. Registrants have been notified.");
       closeDialog(target);
       router.refresh();
     } catch (e) {
@@ -155,7 +172,15 @@ function CancelEventDialog({ event, onClose }: { event: EventDetail; onClose: ()
   return (
     <Dialog
       title="Cancel this event?"
-      description={people ? t("{count} registered and waitlisted members will be notified in the app and by email.", { count: people }) : "Nobody has registered yet."}
+      description={
+        later && scope === "series"
+          ? "Everyone registered or waitlisted for these dates will be notified in the app and by email."
+          : people
+            ? t("{count} registered and waitlisted members will be notified in the app and by email.", { count: people })
+            : later
+              ? "Nobody has registered for this date yet."
+              : "Nobody has registered yet."
+      }
       onClose={onClose}
       width={480}
       footer={
@@ -169,6 +194,20 @@ function CancelEventDialog({ event, onClose }: { event: EventDetail; onClose: ()
         </>
       }
     >
+      {later > 0 && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-sm font-medium text-ink">This event repeats. Cancel:</legend>
+          {(["this", "series"] as const).map((value) => (
+            <label key={value} className={cn("flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm", scope === value ? "border-primary bg-primary-tint-2" : "border-line hover:border-line-strong")}>
+              <input type="radio" name={`${id}-scope`} value={value} checked={scope === value} onChange={() => setScope(value)} className="mt-0.5 size-4 accent-primary" />
+              <span className="flex flex-col">
+                <span className="font-medium text-ink">{value === "this" ? "This date only" : "This and later dates"}</span>
+                <span className="text-xs text-secondary">{value === "this" ? formatDay(event.startsAt, event.timezone, { intl }) : t("{count} dates in all", { count: later + 1 })}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <div className="flex flex-col gap-1.5">
         <label htmlFor={`${id}-reason`} className="text-sm font-medium text-ink">
           Reason
@@ -203,13 +242,17 @@ function CancelEventDialog({ event, onClose }: { event: EventDetail; onClose: ()
 /** "Manage event" panel for hosts: edit, submit/publish, registrations, cancel, delete draft. */
 export function HostTools({ event, canPublishDirectly }: { event: EventDetail; canPublishDirectly: boolean }) {
   const router = useRouter();
-  const [dialog, setDialog] = useState<"submit" | "cancel" | "delete" | null>(null);
+  const t = useT();
+  const [dialog, setDialog] = useState<"submit" | "cancel" | "delete" | "delete-series" | "dates" | null>(null);
   if (!event.viewer.canManage) return null;
 
   const editable = canEditEvent(event);
   const submittable = SUBMITTABLE.has(event.status) && !event.cancelledAt && !event.past;
   const cancellable = event.status === "published" && !event.cancelledAt && !event.past;
   const deletable = event.status === "draft" || (event.status === "rejected" && !event.review?.publishedAt);
+  /** Other draft dates of the series, which "Delete all drafts" would remove too. */
+  const otherDrafts = deletable ? event.dates.filter((d) => d.id !== event.id && d.status === "draft").length : 0;
+  const canAddDates = !event.cancelledAt && ["draft", "changes_requested", "rejected", "published", "unpublished"].includes(event.status) && (event.dates.length || 1) < EVENT_MAX_SERIES_DATES;
   const hasRegistrations = event.registrationMode === "internal" && (event.status === "published" || event.status === "archived" || event.status === "unpublished");
 
   /** One group with every registered attendee (the same group each time, with newcomers added). */
@@ -222,10 +265,12 @@ export function HostTools({ event, canPublishDirectly }: { event: EventDetail; c
     }
   }
 
-  async function remove() {
-    await api(`/events/${event.id}`, { method: "DELETE" });
-    toast.success("Draft deleted");
-    router.replace("/events/mine?role=hosting");
+  async function remove(series = false) {
+    await api(`/events/${event.id}`, { method: "DELETE", query: series ? { scope: "series" } : undefined });
+    toast.success(series ? t("{count} drafts deleted", { count: otherDrafts + 1 }) : "Draft deleted");
+    // A deleted date of a series that goes on: back to another of its dates.
+    const other = series ? event.dates.find((d) => d.id !== event.id && d.status !== "draft") : event.dates.find((d) => d.id !== event.id);
+    router.replace(other ? `/events/${other.slug}` : "/events/mine?role=hosting");
   }
 
   return (
@@ -256,6 +301,12 @@ export function HostTools({ event, canPublishDirectly }: { event: EventDetail; c
             </Link>
           )}
         </div>
+        {canAddDates && (
+          <Button variant="secondary" size="small" block onClick={() => setDialog("dates")}>
+            <Icon name="repeat" size={16} />
+            {event.series ? "Add dates" : "Repeat this event"}
+          </Button>
+        )}
         {hasRegistrations && event.registeredCount > 0 && (
           <Button variant="secondary" size="small" block onClick={() => void messageAttendees()}>
             <Icon name="message" size={16} />
@@ -266,12 +317,17 @@ export function HostTools({ event, canPublishDirectly }: { event: EventDetail; c
           <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
             {cancellable && (
               <button type="button" onClick={() => setDialog("cancel")} className="text-sm font-medium text-error hover:underline">
-                Cancel event
+                {event.series ? "Cancel date" : "Cancel event"}
               </button>
             )}
             {deletable && (
               <button type="button" onClick={() => setDialog("delete")} className="text-sm font-medium text-error hover:underline">
                 Delete draft
+              </button>
+            )}
+            {otherDrafts > 0 && (
+              <button type="button" onClick={() => setDialog("delete-series")} className="text-sm font-medium text-error hover:underline">
+                {t("Delete all {count} drafts", { count: otherDrafts + 1 })}
               </button>
             )}
           </div>
@@ -283,10 +339,16 @@ export function HostTools({ event, canPublishDirectly }: { event: EventDetail; c
       {dialog === "submit" && <SubmitDialog event={event} canPublishDirectly={canPublishDirectly} onClose={() => setDialog(null)} />}
       {dialog === "cancel" && <CancelEventDialog event={event} onClose={() => setDialog(null)} />}
       {dialog === "delete" && (
-        <ConfirmDialog title="Delete this draft?" confirmLabel="Delete draft" danger onConfirm={remove} onClose={() => setDialog(null)}>
-          The draft and everything in it are removed. This can’t be undone.
+        <ConfirmDialog title="Delete this draft?" confirmLabel="Delete draft" danger onConfirm={() => remove()} onClose={() => setDialog(null)}>
+          {event.series ? "Only this date is deleted; the event’s other dates stay. This can’t be undone." : "The draft and everything in it are removed. This can’t be undone."}
         </ConfirmDialog>
       )}
+      {dialog === "delete-series" && (
+        <ConfirmDialog title={t("Delete all {count} drafts?", { count: otherDrafts + 1 })} confirmLabel="Delete drafts" danger onConfirm={() => remove(true)} onClose={() => setDialog(null)}>
+          Every draft date of this event is removed. Dates that are live or in review stay. This can’t be undone.
+        </ConfirmDialog>
+      )}
+      {dialog === "dates" && <AddDatesDialog event={event} canPublishDirectly={canPublishDirectly} onClose={() => setDialog(null)} />}
     </Panel>
   );
 }

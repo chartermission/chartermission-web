@@ -18,6 +18,7 @@ import {
   eventHref,
   goingLabel,
 } from "./event-meta";
+import { SeriesChip, SeriesNote } from "./series";
 
 /*
  * Event cards for /events, My events and related events, in the Figma "Web / Events" language
@@ -63,6 +64,7 @@ export function EventGridCard({ event, showLifecycle = false }: { event: EventSu
       <div className="flex flex-1 flex-col gap-2 p-4">
         <div className="flex flex-wrap items-center gap-1.5">
           <FormatChip format={event.format} />
+          <SeriesChip event={event} />
           {event.category && <Chip tone="neutral">{event.category.name}</Chip>}
           {showLifecycle && event.status !== "published" && <LifecycleChip status={event.status} />}
         </div>
@@ -75,6 +77,7 @@ export function EventGridCard({ event, showLifecycle = false }: { event: EventSu
           <Icon name="clock" size={16} className="mt-0.5 shrink-0 text-secondary" />
           <EventWhen startsAt={event.startsAt} timezone={event.timezone} stacked />
         </p>
+        <SeriesNote event={event} className="-mt-1 ps-[22px]" />
         <p className="flex items-center gap-1.5 text-sm text-body">
           <Icon name={event.format === "online" ? "video" : "map-pin"} size={16} className="shrink-0 text-secondary" />
           <span className="truncate">{event.location.label}</span>
@@ -133,6 +136,7 @@ export function FeaturedEvent({ event }: { event: EventSummary }) {
         <div className="flex flex-wrap gap-2">
           <Chip tone="hashtag">Featured</Chip>
           <FormatChip format={event.format} />
+          <SeriesChip event={event} />
           <ViewerStatusChip event={event} />
         </div>
         <h2 className="text-h1 text-inverse max-sm:text-h2">
@@ -184,6 +188,7 @@ export function EventRow({ event, showLifecycle = false, trailing }: { event: Ev
           {showLifecycle && <LifecycleChip status={event.status} />}
           {event.cancelledAt && <Chip tone="error">Cancelled</Chip>}
           <ViewerStatusChip event={event} />
+          <SeriesChip event={event} />
         </div>
         <h3 className="text-md font-medium text-ink">
           <Link href={eventHref(event)} className="after:absolute after:inset-0 hover:underline focus-visible:outline-none">

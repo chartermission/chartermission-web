@@ -84,7 +84,8 @@ describe('Admin console: editing opportunities and managing organisations', () =
         })
         .expect(200)
     ).body as OpportunityImportResult;
-    [imported, second] = result.created as [{ id: string; slug: string }, { id: string; slug: string }];
+    imported = result.created[0]!;
+    second = result.created[1]!;
     memberListing = (
       await poster
         .post('/opportunities', {

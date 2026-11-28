@@ -2887,4 +2887,11 @@ export const fr: Dict = {
   "Fix the highlighted fields to save this opportunity.": "Corrigez les champs signalés pour enregistrer cette opportunité.",
   "“{title}” updated.": "« {title} » mise à jour.",
   "The opportunity couldn’t be loaded.": "Impossible de charger l’opportunité.",
+  "This is a recurring event. Your decision covers all {count} dates waiting for review.": "Cet événement est récurrent. Votre décision s’applique aux {count} dates en attente de validation.",
+  "Recurring event: {count} dates": { one: "Événement récurrent : {count} date", other: "Événement récurrent : {count} dates" },
+  "Repeats every {count} weeks · {dates} dates": "Toutes les {count} semaines · {dates} dates",
+  "Repeats every week · {dates} dates": "Chaque semaine · {dates} dates",
+  "Repeats on {dates} dates": "Se répète sur {dates} dates",
+  "This date": "Cette date",
+  "Each date is listed and takes registrations on its own. A review decision covers every date waiting for review.": "Chaque date est publiée et reçoit ses inscriptions séparément. Une décision de validation couvre toutes les dates en attente.",
 };

@@ -9,7 +9,9 @@ import {
   EVENT_FORMAT_LABELS,
   EVENT_MAX_AGENDA_ITEMS,
   EVENT_MAX_CAPACITY,
+  EVENT_MAX_SERIES_DATES,
   EVENT_MAX_SPEAKERS,
+  EVENT_MAX_WEEK_INTERVAL,
   EVENT_SUMMARY_MAX_CHARS,
   EVENT_TITLE_MAX_CHARS,
   EventFormat,
@@ -19,6 +21,8 @@ import {
   type EventDetail,
   type EventFields,
   type EventHostOptions,
+  type EventRepeat,
+  type EventScope,
   type MemberRef,
   type Page,
 } from "@chartermission/contracts";
@@ -42,6 +46,7 @@ import { T, useT, useIntlTag } from "@/i18n/client";
 
 type SpeakerDraft = { key: string; name: string; title: string; organisation: string; member: MemberRef | null };
 type AgendaDraft = { key: string; date: string; start: string; end: string; title: string; description: string; speakers: string };
+type ExtraDate = { key: string; date: string; time: string };
 type Cover = { fileId: string | null; url: string | null; status: "none" | "uploading" | "ready" | "error"; progress: number; error: string | null };
 
 type FormState = {
@@ -74,6 +79,13 @@ type FormState = {
   externalUrl: string;
   speakers: SpeakerDraft[];
   agenda: AgendaDraft[];
+  /** New events only: happens once, every few weeks, or on chosen dates. */
+  repeat: "none" | "weekly" | "dates";
+  everyWeeks: string;
+  /** Weekly: how many dates in all, the first included. */
+  repeatCount: string;
+  /** Chosen dates: the dates after the first. */
+  extraDates: ExtraDate[];
 };
 
 let keyCounter = 0;
@@ -82,6 +94,8 @@ const nextKey = () => `k${++keyCounter}`;
 function splitZoned(iso: string, timeZone: string) {
   return { date: dayKey(iso, timeZone), time: formatClock(iso, timeZone) };
 }
+
+const NO_REPEAT = { repeat: "none", everyWeeks: "1", repeatCount: "4", extraDates: [] } satisfies Partial<FormState>;
 
 function emptyState(timezone: string): FormState {
   return {
@@ -113,6 +127,7 @@ function emptyState(timezone: string): FormState {
     externalUrl: "",
     speakers: [],
     agenda: [],
+    ...NO_REPEAT,
   };
 }
 
@@ -153,11 +168,37 @@ function stateFromEvent(event: EventDetail): FormState {
       const s = splitZoned(a.startsAt, tz);
       return { key: nextKey(), date: s.date, start: s.time, end: a.endsAt ? formatClock(a.endsAt, tz) : "", title: a.title, description: a.description ?? "", speakers: a.speakerNames.join(", ") };
     }),
+    ...NO_REPEAT,
   };
 }
 
 const at = (date: string, time: string, tz: string) => (date && /^\d{2}:\d{2}$/.test(time) ? fromZonedInput(`${date}T${time}`, tz) : null);
 const opt = (value: string) => (value.trim() ? value.trim() : undefined);
+
+/** YYYY-MM-DD plus a number of days. */
+function addDays(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** How the event repeats, as the API takes it (null: once). */
+function repeatOf(s: FormState): EventRepeat | null {
+  if (s.repeat === "weekly") {
+    const total = s.repeatCount.trim() === "" ? Number.NaN : Number(s.repeatCount);
+    return { kind: "weekly", everyWeeks: Number(s.everyWeeks) || 1, count: total - 1 };
+  }
+  if (s.repeat === "dates") return { kind: "dates", startsAt: s.extraDates.map((d) => at(d.date, d.time || s.startTime, s.timezone) ?? "") };
+  return null;
+}
+
+/** The start times of a weekly event's dates, the first included: the same local time every few weeks. */
+function weeklyStarts(s: FormState): string[] {
+  const total = Math.min(EVENT_MAX_SERIES_DATES, Math.max(0, Math.floor(Number(s.repeatCount) || 0)));
+  const every = Number(s.everyWeeks) || 1;
+  if (!s.startDate) return [];
+  return Array.from({ length: total }, (_, i) => at(addDays(s.startDate, i * every * 7), s.startTime, s.timezone)).filter((v): v is string => !!v);
+}
 
 /** Form state → the contract's EventFields input (before zod defaults). */
 function toPayload(s: FormState, coverFileId: string | null) {
@@ -196,6 +237,7 @@ function toPayload(s: FormState, coverFileId: string | null) {
         .map((n) => n.trim())
         .filter(Boolean),
     })),
+    repeat: repeatOf(s),
   };
 }
 
@@ -213,13 +255,15 @@ function humanise(path: string, message: string): string {
     if (path === "online.url") return "Add the online join link";
     if (path === "externalUrl") return "Add the registration link";
   }
+  if (path === "repeat.count") return /nan|expected number/i.test(message) ? "Enter how many dates the event has" : message === "Add at least one more date" ? "A repeating event needs at least 2 dates" : message;
+  if (path.startsWith("repeat.startsAt.") && /Invalid (ISO )?datetime|Invalid input/i.test(message)) return "Pick the date";
   if (/expected number, received nan/i.test(message)) return "Enter a capacity, or choose unlimited";
   if (path === "venue.countryCode") return "Choose the country";
   if (path === "host.chapterId") return "Choose the chapter that hosts it";
   return message;
 }
 
-function validate(s: FormState, coverFileId: string | null): { data: EventFields | null; errors: Errors } {
+function validate(s: FormState, coverFileId: string | null): { data: CreateEventInput | null; errors: Errors } {
   const result = CreateEventInput.safeParse(toPayload(s, coverFileId));
   if (result.success) return { data: result.data, errors: {} };
   const errors: Errors = {};
@@ -243,6 +287,10 @@ function fieldFor(path: string): string {
   if (path === "online" || path === "online.url") return "onlineUrl";
   if (path === "online.platform") return "onlinePlatform";
   if (path === "host" || path.startsWith("host.")) return "host";
+  if (path === "repeat.count" || path === "repeat") return "repeatCount";
+  if (path === "repeat.everyWeeks") return "everyWeeks";
+  const extra = /^repeat\.startsAt(?:\.(\d+))?/.exec(path);
+  if (extra) return extra[1] ? `extra-date-${extra[1]}` : "extra-dates";
   const speaker = /^speakers\.(\d+)\.(\w+)/.exec(path);
   if (speaker) return `speaker-${speaker[1]}-${speaker[2]}`;
   const agenda = /^agenda\.(\d+)\.(\w+)/.exec(path);
@@ -255,7 +303,7 @@ const sectionOf = (field: string) =>
     ? "basics"
     : field === "host"
       ? "host"
-      : /^(start|end|timezone)/.test(field)
+      : /^(start|end|timezone|repeat|everyWeeks|extra-date)/.test(field)
         ? "when"
         : /^(venue|online|format)/.test(field)
           ? "where"
@@ -486,6 +534,8 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
   const [previewDescription, setPreviewDescription] = useState(false);
   const [linking, setLinking] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  /** Editing one date of a recurring event: change this date, or this and every later date. */
+  const [scope, setScope] = useState<EventScope>("this");
   /** The chapter last chosen in the host picker, kept while "You" is selected. */
   const [hostChapter, setHostChapter] = useState(event?.host.type === "chapter" ? event.host.chapter.id : "");
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -562,6 +612,8 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
   function patchBody(data: EventFields) {
     const body: Record<string, unknown> = { ...data };
     delete body.coverFileId;
+    delete body.repeat;
+    if (event?.series && scope === "series") body.scope = "series";
     if (coverChanged) body.coverFileId = cover.fileId;
     const original = event ? stateFromEvent(event).host : null;
     if (original === s.host) delete body.host;
@@ -608,7 +660,9 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
             ? "Published — your event is live"
             : "Submitted for review. We’ll notify you when it’s checked."
           : mode === "create"
-            ? "Draft saved"
+            ? saved.series
+              ? t("Draft saved for {count} dates", { count: saved.series.total })
+              : "Draft saved"
             : saved.status === "published"
               ? "Changes are live"
               : "Changes saved",
@@ -635,6 +689,9 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
   const startsAt = at(s.startDate, s.startTime, s.timezone);
   const endsAt = at(s.endDate || s.startDate, s.endTime, s.timezone);
   const multiDay = Boolean(s.endDate && s.startDate && s.endDate !== s.startDate);
+  const weekly = s.repeat === "weekly" ? weeklyStarts(s) : [];
+  const series = event?.series ?? null;
+  const laterDates = series && event ? event.dates.filter((d) => !d.past && !d.cancelledAt && d.startsAt > event.startsAt).length : 0;
   const eventDays = useMemo(() => {
     if (!s.startDate) return [];
     const out: string[] = [];
@@ -895,6 +952,123 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
           </div>
         </FieldShell>
         <TimePreview startsAt={startsAt} endsAt={endsAt} timezone={s.timezone} viewer={browserZone} />
+
+        {mode === "create" && (
+          <div className="flex flex-col gap-4 border-t border-line pt-5">
+            <fieldset className="flex flex-col gap-3">
+              <legend className="mb-3 text-sm font-medium text-ink">Does it repeat?</legend>
+              <div className="grid grid-cols-3 gap-3 max-sm:grid-cols-1">
+                <ChoiceCard name="repeat" value="none" checked={s.repeat === "none"} onChange={() => set("repeat", "none")} title="One time" description="A single date" icon="calendar" />
+                <ChoiceCard name="repeat" value="weekly" checked={s.repeat === "weekly"} onChange={() => set("repeat", "weekly")} title="Every week" description="Same day and time each week" icon="repeat" />
+                <ChoiceCard
+                  name="repeat"
+                  value="dates"
+                  checked={s.repeat === "dates"}
+                  onChange={() => {
+                    set("repeat", "dates");
+                    if (s.extraDates.length === 0) set("extraDates", [{ key: nextKey(), date: "", time: s.startTime }]);
+                  }}
+                  title="Several dates"
+                  description="Dates you choose"
+                  icon="menu"
+                />
+              </div>
+            </fieldset>
+
+            {s.repeat === "weekly" && (
+              <>
+                <div className="flex flex-wrap items-start gap-4">
+                  <FieldShell id="everyWeeks" label="Repeats" className="w-48">
+                    <select id="everyWeeks" value={s.everyWeeks} onChange={(e) => set("everyWeeks", e.target.value)} className={inputClasses(false, "cursor-pointer")}>
+                      {Array.from({ length: EVENT_MAX_WEEK_INTERVAL }, (_, i) => i + 1).map((n) => (
+                        <option key={n} value={n}>
+                          {n === 1 ? t("Every week") : t("Every {count} weeks", { count: n })}
+                        </option>
+                      ))}
+                    </select>
+                  </FieldShell>
+                  <FieldShell id="repeatCount" label="Number of dates" error={errorFor("repeatCount")} hint={t("2 to {max}, the first date included.", { max: EVENT_MAX_SERIES_DATES })} className="w-48">
+                    <TextInput id="repeatCount" type="number" min={2} max={EVENT_MAX_SERIES_DATES} inputMode="numeric" value={s.repeatCount} onChange={(v) => set("repeatCount", v)} error={errorFor("repeatCount")} hint />
+                  </FieldShell>
+                </div>
+                {weekly.length > 1 && <DatesPreview starts={weekly} timezone={s.timezone} />}
+              </>
+            )}
+
+            {s.repeat === "dates" && (
+              <div id="extra-dates" tabIndex={-1} className="flex flex-col gap-3">
+                <p className="text-sm text-secondary">
+                  {startsAt
+                    ? t("The first date is {day}. Add the others; each runs as long as the first.", { day: formatDay(startsAt, s.timezone, { intl }) })
+                    : "Pick the first date above, then add the others. Each runs as long as the first."}
+                </p>
+                {s.extraDates.map((d, i) => (
+                  <div key={d.key} className="grid grid-cols-[1fr_140px_auto] items-start gap-3 max-sm:grid-cols-[1fr_110px_auto]">
+                    <FieldShell id={`extra-date-${i}`} label={t("Date {number}", { number: i + 2 })} error={errorFor(`extra-date-${i}`)}>
+                      <TextInput
+                        id={`extra-date-${i}`}
+                        type="date"
+                        value={d.date}
+                        min={s.startDate || undefined}
+                        onChange={(v) => set("extraDates", s.extraDates.map((x) => (x.key === d.key ? { ...x, date: v } : x)))}
+                        error={errorFor(`extra-date-${i}`)}
+                      />
+                    </FieldShell>
+                    <FieldShell id={`extra-time-${i}`} label="Starts at">
+                      <TextInput id={`extra-time-${i}`} type="time" value={d.time || s.startTime} onChange={(v) => set("extraDates", s.extraDates.map((x) => (x.key === d.key ? { ...x, time: v } : x)))} />
+                    </FieldShell>
+                    <span className="mt-7">
+                      <IconButton label={t("Remove date {number}", { number: i + 2 })} icon="trash" danger onClick={() => set("extraDates", s.extraDates.filter((x) => x.key !== d.key))} />
+                    </span>
+                  </div>
+                ))}
+                <div>
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    disabled={s.extraDates.length >= EVENT_MAX_SERIES_DATES - 1}
+                    onClick={() => {
+                      const last = s.extraDates.at(-1);
+                      const from = last?.date || s.startDate;
+                      set("extraDates", [...s.extraDates, { key: nextKey(), date: from ? addDays(from, 7) : "", time: last?.time || s.startTime }]);
+                    }}
+                  >
+                    <Icon name="plus" size={16} />
+                    Add a date
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {s.repeat !== "none" && (
+              <p className="flex items-start gap-2 rounded-card bg-muted px-4 py-3 text-sm text-body">
+                <Icon name="alert" size={16} className="mt-0.5 shrink-0 text-secondary" />
+                Each date gets its own page and its own registrations, so members sign up for the dates they can attend. Lists show the next date, and the event page links to all of them.
+              </p>
+            )}
+          </div>
+        )}
+
+        {mode === "edit" && series && event && (
+          <fieldset className="flex flex-col gap-3 border-t border-line pt-5">
+            <legend className="mb-3 text-sm font-medium text-ink">
+              {series.kind === "weekly" ? t("This is one of {count} dates of a weekly event. Apply your changes to:", { count: series.total }) : t("This is one of {count} dates. Apply your changes to:", { count: series.total })}
+            </legend>
+            <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+              <ChoiceCard name="scope" value="this" checked={scope === "this"} onChange={() => setScope("this")} title="This date only" description={formatDay(event.startsAt, event.timezone, { intl })} icon="calendar" />
+              <ChoiceCard
+                name="scope"
+                value="series"
+                checked={scope === "series"}
+                onChange={() => setScope("series")}
+                title="This and later dates"
+                description={laterDates ? t("{count} later dates change too", { count: laterDates }) : "There are no later dates"}
+                icon="repeat"
+              />
+            </div>
+            {scope === "series" && <p className="text-xs text-secondary">Details are copied to the later dates. If you change the start or end time, each later date moves by the same amount and keeps its own day.</p>}
+          </fieldset>
+        )}
       </Section>
 
       {/* Where */}
@@ -1229,7 +1403,7 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
             </Button>
           ) : (
             published && (
-              <Button type="submit" disabled={busy !== null || !dirty}>
+              <Button type="submit" disabled={busy !== null || (!dirty && scope === "this")}>
                 {busy === "save" ? "Saving…" : "Save changes"}
               </Button>
             )
@@ -1255,6 +1429,33 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
         Back to the top of the form
       </Link>
     </form>
+  );
+}
+
+/** The dates a weekly event will have, so the host can check them before saving. */
+function DatesPreview({ starts, timezone }: { starts: string[]; timezone: string }) {
+  const t = useT();
+  const intl = useIntlTag();
+  const [all, setAll] = useState(false);
+  const shown = all ? starts : starts.slice(0, 6);
+  return (
+    <div aria-live="polite" className="flex flex-col gap-2 rounded-card bg-primary-tint-2 px-4 py-3 text-sm">
+      <p className="font-medium text-ink">{t("{count} dates, at {clock} {zone}", { count: starts.length, clock: formatClock(starts[0]!, timezone), zone: zoneAbbreviation(timezone, starts[0]!) })}</p>
+      <ul className="flex flex-wrap gap-1.5">
+        {shown.map((iso) => (
+          <li key={iso} className="rounded-full border border-line bg-card px-2.5 py-0.5 text-xs text-body">
+            {formatDay(iso, timezone, { intl })}
+          </li>
+        ))}
+        {!all && starts.length > shown.length && (
+          <li>
+            <button type="button" onClick={() => setAll(true)} className="rounded-full px-2.5 py-0.5 text-xs font-medium text-primary hover:underline">
+              {t("and {count} more", { count: starts.length - shown.length })}
+            </button>
+          </li>
+        )}
+      </ul>
+    </div>
   );
 }
 

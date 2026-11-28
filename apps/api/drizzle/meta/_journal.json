@@ -302,6 +302,13 @@
       "when": 1795827401928,
       "tag": "0042_opportunity_applications",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1795842760992,
+      "tag": "0043_recurring_events",
+      "breakpoints": true
     }
   ]
 }

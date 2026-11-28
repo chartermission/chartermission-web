@@ -65,13 +65,18 @@ import { PublishStatus } from "./listings.js";
  *  GET    /events/:id.ics                  text/calendar (one VEVENT, UTC times, TZID noted, URL to
  *                                          the event page). Never contains the online join link.
  *                                          Public for public events.
+ *  POST   /events/:id/dates                 AddEventDatesInput → EventDetail. canManage only. Adds dates to
+ *                                          the event's series (a single event becomes a series): copies of
+ *                                          the event on the new dates. See "Recurring events" below.
  *  GET    /me/events                       Page<EventSummary>; MyEventsQuery. role=registered: events
  *                                          where the viewer is registered/waitlisted/attended;
  *                                          role=hosting: events the viewer created or hosts, any status.
  *
  * Admin API (admin audience, needs event.review unless noted):
  *  GET    /admin/events                    Page<AdminEventRow>; AdminEventsQuery (review queue: oldest first).
- *  POST   /admin/events/:id/review         ReviewDecisionInput → AdminEventRow. pending_review only.
+ *  POST   /admin/events/:id/review         ReviewDecisionInput → AdminEventRow. pending_review only. For a
+ *                                          recurring event the decision covers every date of the series
+ *                                          that is waiting for review (the queue lists the series once).
  *                                          approve → published (event_published analytics,
  *                                          event_review_approved); request_changes → changes_requested
  *                                          (event_review_changes_requested); reject → rejected
@@ -79,6 +84,23 @@ import { PublishStatus } from "./listings.js";
  *  POST   /admin/events/:id/unpublish      UnpublishEventInput → AdminEventRow. published → unpublished
  *                                          (hidden from lists; registrants keep their rows). Audited.
  *  PUT    /admin/events/:id/featured       FeatureEventInput → AdminEventRow. Needs event.feature.
+ */
+
+/*
+ * Recurring events. An event can repeat every week (or every few weeks) or on a list of chosen
+ * dates. Each date is an event of its own (its own page, registrations, capacity, waitlist,
+ * reminders, attendance and .ics), and the dates of one series share `series.id`.
+ *  - Lists of upcoming events (GET /events and GET /me/events with when=upcoming, without from/to and
+ *    without mine=registered) show one card per series: its next date that hasn't ended and isn't
+ *    cancelled. The calendar, past lists and "registered" lists show every date.
+ *  - EventDetail.dates lists the series' dates, so members can move between them and register for
+ *    each one they want to attend.
+ *  - POST /events with `repeat` creates every date as a draft. Submitting one date submits the whole
+ *    series, and a review decision covers every date waiting with it.
+ *  - PATCH and cancel take `scope`: "this" (the default) changes one date, "series" this date and
+ *    every later date that hasn't ended. With "series", a new start or end time moves the other dates
+ *    by the same amount; each date keeps its own day.
+ *  - DELETE /events/:id?scope=series deletes every draft date of the series.
  */
 
 /* ---------------- Constants ---------------- */
@@ -97,6 +119,10 @@ export const EVENT_REMINDER_OFFSETS = [24 * 60, 60] as const;
 export type EventReminderOffset = (typeof EVENT_REMINDER_OFFSETS)[number];
 /** The online join link is shown to registered members from this many hours before start. */
 export const JOIN_LINK_LEAD_HOURS = 24;
+/** Most dates one series can have. */
+export const EVENT_MAX_SERIES_DATES = 52;
+/** Weekly events can repeat every 1 to this many weeks. */
+export const EVENT_MAX_WEEK_INTERVAL = 4;
 /** Calendar day cells carry at most this many event summaries (the rest are counted). */
 export const CALENDAR_DAY_PREVIEW = 3;
 
@@ -151,6 +177,14 @@ export type RegistrationMode = z.infer<typeof RegistrationMode>;
  */
 export const RegistrationStatus = z.enum(["registered", "waitlisted", "cancelled", "attended"]);
 export type RegistrationStatus = z.infer<typeof RegistrationStatus>;
+
+/** How a series repeats: on the same weekday and local time every few weeks, or on chosen dates. */
+export const EventSeriesKind = z.enum(["weekly", "dates"]);
+export type EventSeriesKind = z.infer<typeof EventSeriesKind>;
+
+/** What a change applies to: this date, or this date and the later dates of its series. */
+export const EventScope = z.enum(["this", "series"]);
+export type EventScope = z.infer<typeof EventScope>;
 
 /* ---------------- Shapes ---------------- */
 
@@ -248,9 +282,39 @@ export const EventSummary = z.object({
   featured: z.boolean(),
   /** endsAt is in the past. */
   past: z.boolean(),
+  /** Set when the event is one date of a recurring event, else null. */
+  series: z
+    .object({
+      id: z.string().uuid(),
+      kind: EventSeriesKind,
+      /** Weekly series: every this many weeks (1 = every week). Null for chosen dates. */
+      everyWeeks: z.number().int().nullable(),
+      /** Dates the viewer can see, this one included. */
+      total: z.number().int(),
+      /** Of those, the ones that haven't ended and aren't cancelled. */
+      upcoming: z.number().int(),
+    })
+    .nullable(),
   viewer: EventViewerState,
 });
 export type EventSummary = z.infer<typeof EventSummary>;
+
+/** One date of a recurring event, as the event page lists them. */
+export const EventDate = z.object({
+  id: z.string().uuid(),
+  slug: z.string(),
+  startsAt: z.string(),
+  endsAt: z.string(),
+  status: EventStatus,
+  cancelledAt: z.string().nullable(),
+  past: z.boolean(),
+  registrationOpen: z.boolean(),
+  /** As EventSummary.spotsLeft. */
+  spotsLeft: z.number().int().nullable(),
+  /** The viewer's registration for that date. */
+  viewerStatus: RegistrationStatus.nullable(),
+});
+export type EventDate = z.infer<typeof EventDate>;
 
 export const EventVenue = z.object({
   name: z.string(),
@@ -302,7 +366,12 @@ export const EventDetail = EventSummary.extend({
   waitlistEnabled: z.boolean(),
   cancelReason: z.string().nullable(),
   review: EventReviewState.nullable(),
-  /** Up to 3 upcoming public events in the same category or from the same host. */
+  /**
+   * Recurring events: every date of the series the viewer can see (this one included), by start
+   * time. Empty for an event that doesn't repeat.
+   */
+  dates: z.array(EventDate),
+  /** Up to 3 upcoming public events in the same category or from the same host (other dates of this series left out). */
   related: z.array(EventSummary).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -503,11 +572,68 @@ export function eventInputIssues(v: EventFields): Issue[] {
   return issues;
 }
 
-/** POST /events — creates a draft. */
-export const CreateEventInput = EventFields.superRefine((v, ctx) => {
+/**
+ * More dates for an event. weekly: `count` further dates, each `everyWeeks` weeks after the one
+ * before, at the same local time in the event's time zone. dates: the start times of the other
+ * dates; each runs as long as the event does.
+ */
+export const EventRepeat = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("weekly"),
+    everyWeeks: z.number().int().min(1).max(EVENT_MAX_WEEK_INTERVAL).default(1),
+    count: z
+      .number()
+      .int("Enter a whole number of dates")
+      .min(1, "Add at least one more date")
+      .max(EVENT_MAX_SERIES_DATES - 1, `A recurring event can have up to ${EVENT_MAX_SERIES_DATES} dates`),
+  }),
+  z.object({
+    kind: z.literal("dates"),
+    startsAt: z
+      .array(IsoDateTime)
+      .min(1, "Add at least one more date")
+      .max(EVENT_MAX_SERIES_DATES - 1, `A recurring event can have up to ${EVENT_MAX_SERIES_DATES} dates`),
+  }),
+]);
+export type EventRepeat = z.infer<typeof EventRepeat>;
+
+/** Chosen dates must be in the future, after the first date and all different. */
+export function eventRepeatIssues(repeat: EventRepeat, firstStartsAt: string, now = Date.now()): Issue[] {
+  if (repeat.kind !== "dates") return [];
+  const issues: Issue[] = [];
+  const first = Date.parse(firstStartsAt);
+  const seen = new Set<number>([first]);
+  repeat.startsAt.forEach((value, i) => {
+    const t = Date.parse(value);
+    if (t <= now) issues.push({ path: ["repeat", "startsAt", i], message: "Choose a date in the future" });
+    else if (seen.has(t)) issues.push({ path: ["repeat", "startsAt", i], message: "This date is already listed" });
+    seen.add(t);
+  });
+  return issues;
+}
+
+/** POST /events — creates a draft; with `repeat`, a draft for every date of the series. */
+export const CreateEventInput = EventFields.extend({
+  /** Null = the event happens once. */
+  repeat: EventRepeat.nullable().default(null),
+}).superRefine((v, ctx) => {
   for (const issue of eventInputIssues(v)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
+  if (v.repeat) for (const issue of eventRepeatIssues(v.repeat, v.startsAt)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
 });
 export type CreateEventInput = z.infer<typeof CreateEventInput>;
+
+/**
+ * POST /events/:id/dates — more dates for an event, after its series' last date (weekly) or on the
+ * chosen dates. The new dates copy the event as it is now. They are live straight away when the
+ * event is published and the viewer has event.publish; when it is published and they don't, the new
+ * dates wait for review; otherwise they are drafts like the rest of the series.
+ */
+export const AddEventDatesInput = EventRepeat;
+export type AddEventDatesInput = z.infer<typeof AddEventDatesInput>;
+
+/** DELETE /events/:id?scope= */
+export const DeleteEventQuery = z.object({ scope: EventScope.default("this") });
+export type DeleteEventQuery = z.infer<typeof DeleteEventQuery>;
 
 /**
  * PATCH /events/:id — any subset; arrays and nested objects (venue, online, speakers, agenda)
@@ -534,6 +660,8 @@ export const UpdateEventInput = z
     coverFileId: z.string().uuid().nullable(),
     speakers: z.array(EventSpeakerInput).max(EVENT_MAX_SPEAKERS),
     agenda: z.array(AgendaItemInput).max(EVENT_MAX_AGENDA_ITEMS),
+    /** Recurring events: "series" applies the change to this date and every later date that hasn't ended. */
+    scope: EventScope,
   })
   .partial();
 export type UpdateEventInput = z.infer<typeof UpdateEventInput>;
@@ -543,7 +671,11 @@ export const SubmitForReviewInput = z.object({ note: z.string().trim().max(500).
 export type SubmitForReviewInput = z.infer<typeof SubmitForReviewInput>;
 
 /** POST /events/:id/cancel — the reason is sent to registrants. */
-export const CancelEventInput = z.object({ reason: z.string().trim().min(5, "Tell registrants why").max(500) });
+export const CancelEventInput = z.object({
+  reason: z.string().trim().min(5, "Tell registrants why").max(500),
+  /** Recurring events: "series" cancels this date and every later date that hasn't ended. */
+  scope: EventScope.default("this"),
+});
 export type CancelEventInput = z.infer<typeof CancelEventInput>;
 
 /* ---------------- Registrations ---------------- */

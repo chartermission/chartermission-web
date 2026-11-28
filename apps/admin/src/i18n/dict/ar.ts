@@ -2887,4 +2887,11 @@ export const ar: Dict = {
   "Fix the highlighted fields to save this opportunity.": "صحّح الحقول المظلّلة لحفظ هذه الفرصة.",
   "“{title}” updated.": "حُدّثت «{title}».",
   "The opportunity couldn’t be loaded.": "تعذّر تحميل الفرصة.",
+  "This is a recurring event. Your decision covers all {count} dates waiting for review.": "هذا حدث متكرر. يشمل قرارك كل التواريخ الـ{count} التي تنتظر المراجعة.",
+  "Recurring event: {count} dates": { one: "حدث متكرر: تاريخ واحد", two: "حدث متكرر: تاريخان", few: "حدث متكرر: {count} تواريخ", many: "حدث متكرر: {count} تاريخًا", other: "حدث متكرر: {count} تاريخ" },
+  "Repeats every {count} weeks · {dates} dates": "يتكرر كل {count} أسابيع · {dates} تواريخ",
+  "Repeats every week · {dates} dates": "يتكرر كل أسبوع · {dates} تواريخ",
+  "Repeats on {dates} dates": "يتكرر في {dates} تواريخ",
+  "This date": "هذا التاريخ",
+  "Each date is listed and takes registrations on its own. A review decision covers every date waiting for review.": "يُدرج كل تاريخ ويستقبل تسجيلاته على حدة. قرار المراجعة يشمل كل التواريخ المنتظرة.",
 };

@@ -1,9 +1,11 @@
 import { Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Put, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import {
+  AddEventDatesInput,
   AdminEventsQuery,
   CancelEventInput,
   CreateEventInput,
+  DeleteEventQuery,
   EventsCalendarQuery,
   EventsQuery,
   FeatureEventInput,
@@ -118,8 +120,16 @@ export class EventsController {
   @Delete('events/:id')
   @HttpCode(204)
   @Access('verified')
-  async remove(@Auth() ctx: AuthContext, @UuidParam('id') id: string): Promise<void> {
-    await this.editor.remove(ctx.user, id);
+  async remove(@Auth() ctx: AuthContext, @UuidParam('id') id: string, @ZQuery(DeleteEventQuery) q: DeleteEventQuery): Promise<void> {
+    await this.editor.remove(ctx.user, id, q.scope);
+  }
+
+  /** More dates for an event: it becomes (or stays) a recurring event. */
+  @Post('events/:id/dates')
+  @HttpCode(200)
+  @Access('verified')
+  addDates(@Auth() ctx: AuthContext, @UuidParam('id') id: string, @ZBody(AddEventDatesInput) input: AddEventDatesInput): Promise<EventDetail> {
+    return this.editor.addDates(ctx.user, id, input);
   }
 
   /* ---------- Registrations ---------- */

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, ilike, isNotNull, lte, or, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, isNotNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { AdminEventRow, AdminEventsQuery, FeatureEventInput, Page, ReviewDecisionInput, UnpublishEventInput } from '@chartermission/contracts';
 import { InjectDb, type Db } from '../db/db.module.js';
 import { events } from '../db/schema.js';
@@ -63,7 +63,15 @@ export class AdminEventsService {
   async list(user: AuthUser, q: AdminEventsQuery): Promise<Page<AdminEventRow>> {
     const conds: SQL[] = [];
     const queue = q.status === 'queue';
-    if (queue) conds.push(eq(events.status, 'pending_review'));
+    if (queue) {
+      conds.push(eq(events.status, 'pending_review'));
+      // A recurring event waits once, as its earliest date in review: the decision covers them all.
+      conds.push(sql`(${events.seriesId} is null or not exists (
+        select 1 from events e2
+        where e2.series_id = ${events.seriesId} and e2.status = 'pending_review' and e2.id <> ${events.id}
+          and (e2.starts_at, e2.id) < (${events.startsAt}, ${events.id})
+      ))`);
+    }
     else if (q.status === 'cancelled') conds.push(isNotNull(events.cancelledAt));
     else if (q.status !== 'all') conds.push(eq(events.status, q.status));
     if (q.q) {
@@ -106,6 +114,7 @@ export class AdminEventsService {
     const now = new Date();
     const status = NEXT_STATUS[input.decision];
     const note = input.note || null;
+    const alsoDecided: string[] = [];
     const updated = await this.db.transaction(async (tx) => {
       const [u] = await tx
         .update(events)
@@ -119,6 +128,15 @@ export class AdminEventsService {
         .where(and(eq(events.id, row.id), eq(events.status, 'pending_review')))
         .returning();
       if (!u) throw Errors.conflict('Someone else decided this event first');
+      // The other dates of a recurring event waiting with it get the same decision.
+      if (row.seriesId) {
+        const rest = await tx
+          .update(events)
+          .set({ status, reviewedAt: now, reviewedBy: user.id, reviewNote: note, ...(input.decision === 'approve' ? { publishedAt: sql`coalesce(${events.publishedAt}, ${now.toISOString()}::timestamptz)` } : {}) })
+          .where(and(eq(events.seriesId, row.seriesId), ne(events.id, row.id), eq(events.status, 'pending_review')))
+          .returning({ id: events.id });
+        alsoDecided.push(...rest.map((r) => r.id));
+      }
       await this.audit.record(
         {
           actorId: user.id,
@@ -126,14 +144,14 @@ export class AdminEventsService {
           targetType: 'event',
           targetId: row.id,
           before: { status: row.status },
-          after: { status, note },
+          after: { status, note, ...(alsoDecided.length ? { seriesId: row.seriesId, otherDates: alsoDecided.length } : {}) },
           ip,
         },
         tx,
       );
       return u;
     });
-    if (input.decision === 'approve') this.analytics.track('event_published', row.createdBy, null, row.id);
+    if (input.decision === 'approve') for (const eventId of [row.id, ...alsoDecided]) this.analytics.track('event_published', row.createdBy, null, eventId);
     await this.messages.emit({ type: 'evt.reviewed', eventId: row.id, decision: input.decision, note: input.note });
     return this.row(user, updated);
   }

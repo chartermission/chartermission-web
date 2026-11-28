@@ -21,7 +21,7 @@ import { decodeCursor, paginate } from '../common/cursor.js';
 import { isUuid } from '../media/uuid-param.js';
 import { EventAccess, type EventRow, type EventViewer } from './event-access.js';
 import { EventSerializer } from './event-serializer.js';
-import { escapeLike, formatLocal, PUBLIC_STATUSES, zonedMidnight, dayKey } from './event-util.js';
+import { escapeLike, formatLocal, nextInSeries, PUBLIC_STATUSES, zonedMidnight, dayKey } from './event-util.js';
 import { renderIcs } from './ics.js';
 import { webUrl } from '../infra/mail-layout.js';
 
@@ -127,6 +127,9 @@ export class EventCatalogService {
     const now = new Date();
     const w = whenCondition(q.when, now);
     if (w) conds.push(w);
+    // A recurring event shows once among upcoming events, as its next date. A date range (a week,
+    // a month) and "events I registered for" list every date.
+    if (q.when === 'upcoming' && !q.from && !q.to && q.mine !== 'registered') conds.push(nextInSeries(now, 'public'));
     const { order, after } = ordering(q.when, decodeCursor<Cursor>(q.cursor));
     if (after) conds.push(after);
     const rows = await this.db
@@ -258,6 +261,8 @@ export class EventCatalogService {
     } else {
       conds.push(this.hostingCondition(viewer));
       if (q.status) conds.push(eq(events.status, q.status));
+      // A host's upcoming list shows a recurring event once per lifecycle state, as its next date.
+      if (q.when === 'upcoming') conds.push(nextInSeries(now, 'same_status'));
     }
     const w = whenCondition(q.when, now);
     if (w) conds.push(w);

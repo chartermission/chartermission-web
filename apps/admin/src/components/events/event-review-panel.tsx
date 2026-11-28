@@ -32,6 +32,17 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   return <h3 className="text-label text-secondary uppercase">{children}</h3>;
 }
 
+/** A date's state in the list of a recurring event's dates. */
+const SERIES_STATUS: Record<EventDetail["status"], string> = {
+  draft: "Draft",
+  pending_review: "Waiting for review",
+  changes_requested: "Changes requested",
+  published: "Published",
+  rejected: "Rejected",
+  unpublished: "Unpublished",
+  archived: "Archived",
+};
+
 function Fact({ icon, label, children }: { icon: IconName; label: string; children: ReactNode }) {
   return (
     <div className="flex gap-2.5">
@@ -250,6 +261,31 @@ export function EventReviewPanel({
             )}
           </span>
         </Fact>
+        {detail.series && detail.dates.length > 1 && (
+          <Fact
+            icon="repeat"
+            label={
+              detail.series.kind === "weekly"
+                ? detail.series.everyWeeks && detail.series.everyWeeks > 1
+                  ? t("Repeats every {count} weeks · {dates} dates", { count: detail.series.everyWeeks, dates: detail.dates.length })
+                  : t("Repeats every week · {dates} dates", { dates: detail.dates.length })
+                : t("Repeats on {dates} dates", { dates: detail.dates.length })
+            }
+          >
+            <ul className="flex flex-col gap-0.5">
+              {detail.dates.map((date) => (
+                <li key={date.id} className={date.id === detail.id ? "font-medium" : "text-body"}>
+                  {formatInZone(date.startsAt, detail.timezone, { zoneName: false })}
+                  <span className="text-xs text-secondary">
+                    {" · "}
+                    {date.cancelledAt ? t("Cancelled") : date.id === detail.id ? t("This date") : t(SERIES_STATUS[date.status])}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <span className="mt-1 block text-xs text-secondary">Each date is listed and takes registrations on its own. A review decision covers every date waiting for review.</span>
+          </Fact>
+        )}
         <Fact icon={detail.format === "online" ? "video" : detail.format === "hybrid" ? "globe" : "map-pin"} label="Format">
           {EVENT_FORMAT_LABELS[detail.format]}
         </Fact>

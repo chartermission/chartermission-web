@@ -4,6 +4,7 @@ import type { PublicOverview } from '@chartermission/contracts';
 import { InjectDb, type Db } from '../db/db.module.js';
 import { chapters, courses, events, follows, hashtags, memberProfiles, pages, postHashtags, posts, users } from '../db/schema.js';
 import { openPublicGroupSql } from '../groups/group-access.js';
+import { nextInSeries } from '../events/event-util.js';
 
 const CACHE_MS = 5 * 60_000;
 
@@ -63,7 +64,8 @@ export class PublicOverviewService {
       this.db
         .select({ slug: events.slug, title: events.title, startsAt: events.startsAt, format: events.format, city: events.venueCity })
         .from(events)
-        .where(and(eq(events.status, 'published'), gt(events.startsAt, new Date())))
+        // A recurring event appears once, as its next date.
+        .where(and(eq(events.status, 'published'), isNull(events.cancelledAt), gt(events.startsAt, new Date()), nextInSeries(new Date(), 'public')))
         .orderBy(desc(events.featured), asc(events.startsAt))
         .limit(3),
     ]);

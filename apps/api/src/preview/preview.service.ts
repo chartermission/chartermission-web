@@ -314,7 +314,7 @@ export class PreviewService {
     if (video) return { kind: 'file', route: `/public/preview-image/post/${encodeURIComponent(key)}`, fileId: video, video: true };
     // A YouTube (or other supported) video link: the site's own thumbnail, which already reads as a video.
     const link = post.linkPreview as { imageUrl?: unknown; embed?: unknown } | null;
-    if (link?.embed && typeof link.imageUrl === 'string' && /^https:\/\//.test(link.imageUrl)) return { kind: 'url', url: link.imageUrl };
+    if (link?.embed && typeof link.imageUrl === 'string' && link.imageUrl.startsWith('https://')) return { kind: 'url', url: link.imageUrl };
     return null;
   }
 

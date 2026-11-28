@@ -1264,6 +1264,14 @@ export const events = pgTable(
     cancelledAt: ts('cancelled_at'),
     cancelReason: text('cancel_reason'),
     cancelledBy: uuid('cancelled_by').references(() => users.id, { onDelete: 'set null' }),
+    /**
+     * Recurring events: the dates of one series are events of their own (own registrations,
+     * capacity, reminders) sharing this id. Null for an event that happens once.
+     */
+    seriesId: uuid('series_id'),
+    /** 'weekly' (every seriesEveryWeeks weeks) or 'dates' (dates the host chose). */
+    seriesKind: text('series_kind'),
+    seriesEveryWeeks: integer('series_every_weeks'),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -1271,6 +1279,8 @@ export const events = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
+    index('events_series_idx').on(t.seriesId, t.startsAt).where(sql`${t.seriesId} is not null`),
+    check('events_series_ck', sql`(${t.seriesId} is null and ${t.seriesKind} is null) or (${t.seriesId} is not null and ${t.seriesKind} in ('weekly','dates'))`),
     index('events_status_starts_idx').on(t.status, t.startsAt),
     index('events_status_ends_idx').on(t.status, t.endsAt),
     index('events_chapter_idx').on(t.hostChapterId, t.startsAt),

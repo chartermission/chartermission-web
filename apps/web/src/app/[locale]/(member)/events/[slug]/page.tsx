@@ -10,6 +10,7 @@ import { EventDateBadge, FormatChip, HostLine } from "@/components/events/event-
 import { AgendaTimeline, SectionPanel, SpeakersGrid, WhereBlock } from "@/components/events/event-sections";
 import { HostStatusBanner, HostTools } from "@/components/events/host-tools";
 import { RegistrationPanel } from "@/components/events/registration-panel";
+import { SeriesChip, SeriesDates } from "@/components/events/series";
 import { requireClientViewer } from "@/components/social/data";
 import { Markdown } from "@/components/social/post-types/markdown";
 import { Bone, LoadingStatus, PanelSkeleton } from "@/components/social/skeletons";
@@ -78,6 +79,7 @@ async function EventMain({ params }: { params: Params }) {
             <div className="flex flex-wrap items-center gap-2">
               {event.featured && <Chip tone="hashtag">Featured</Chip>}
               <FormatChip format={event.format} />
+              <SeriesChip event={event} />
               {event.category && (
                 <Link href={`/events?category=${event.category.slug}`} className="rounded-full">
                   <Chip tone="neutral" className="hover:bg-line">
@@ -96,6 +98,7 @@ async function EventMain({ params }: { params: Params }) {
         <div className="flex flex-col gap-4 lg:row-span-2">
           <div className="flex flex-col gap-4 lg:sticky lg:top-24">
             <RegistrationPanel key={`${event.viewer.status}-${event.registeredCount}-${event.waitlistCount}-${event.updatedAt}`} event={event} inviterHandle={viewer.handle} />
+            <SeriesDates key={event.id} event={event} />
             <HostTools event={event} canPublishDirectly={canPublishDirectly} />
           </div>
         </div>

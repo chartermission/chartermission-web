@@ -1,4 +1,6 @@
+import { sql, type SQL } from 'drizzle-orm';
 import { AppError } from '../common/errors.js';
+import { events } from '../db/schema.js';
 
 /** Registration closed, event started, external mode, not published (contract: PRECONDITION_FAILED). */
 export const closed = (message: string) => new AppError(412, 'PRECONDITION_FAILED', message);
@@ -91,4 +93,27 @@ export function formatLeadTime(ms: number): string {
   if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'}`;
   const hours = Math.round(minutes / 60);
   return `${hours} hour${hours === 1 ? '' : 's'}`;
+}
+
+/** The same local time in `tz` a number of days later (a weekly event keeps its hour across clock changes). */
+export function addLocalDays(date: Date, tz: string, days: number): Date {
+  const moved = new Date(date.getTime() + days * 86_400_000);
+  return new Date(moved.getTime() + tzOffsetMs(tz, date) - tzOffsetMs(tz, moved));
+}
+
+/* ---------- Recurring events ---------- */
+
+/**
+ * For lists of upcoming events: true for events that happen once, and for the one date that stands
+ * for its series — the next date that hasn't ended and isn't cancelled (or, when every remaining date
+ * is cancelled, the next of those). `among`: which dates of the series count — the public ones, or
+ * the ones in the same lifecycle state as the row (a host's own list, drafts included).
+ */
+export function nextInSeries(now: Date, among: 'public' | 'same_status'): SQL {
+  const status = among === 'public' ? sql`e2.status in ('published','archived')` : sql`e2.status = ${events.status}`;
+  return sql`(${events.seriesId} is null or not exists (
+    select 1 from events e2
+    where e2.series_id = ${events.seriesId} and e2.id <> ${events.id} and e2.ends_at >= ${now.toISOString()}::timestamptz and ${status}
+      and ((e2.cancelled_at is not null)::int, e2.starts_at, e2.id) < ((${events.cancelledAt} is not null)::int, ${events.startsAt}, ${events.id})
+  ))`;
 }
