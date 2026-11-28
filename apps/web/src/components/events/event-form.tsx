@@ -966,7 +966,7 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
                   checked={s.repeat === "dates"}
                   onChange={() => {
                     set("repeat", "dates");
-                    if (s.extraDates.length === 0) set("extraDates", [{ key: nextKey(), date: "", time: s.startTime }]);
+                    if (s.extraDates.length === 0) set("extraDates", [{ key: nextKey(), date: s.startDate ? addDays(s.startDate, 7) : "", time: s.startTime }]);
                   }}
                   title="Several dates"
                   description="Dates you choose"
@@ -1050,7 +1050,8 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
         )}
 
         {mode === "edit" && series && event && (
-          <fieldset className="flex flex-col gap-3 border-t border-line pt-5">
+          <div className="border-t border-line pt-5">
+          <fieldset className="flex flex-col gap-3">
             <legend className="mb-3 text-sm font-medium text-ink">
               {series.kind === "weekly" ? t("This is one of {count} dates of a weekly event. Apply your changes to:", { count: series.total }) : t("This is one of {count} dates. Apply your changes to:", { count: series.total })}
             </legend>
@@ -1068,6 +1069,7 @@ export function EventForm({ mode, event, viewer, hostOptions, categories: offere
             </div>
             {scope === "series" && <p className="text-xs text-secondary">Details are copied to the later dates. If you change the start or end time, each later date moves by the same amount and keeps its own day.</p>}
           </fieldset>
+          </div>
         )}
       </Section>
 
