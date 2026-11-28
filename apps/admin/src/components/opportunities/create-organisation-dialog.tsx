@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { PAGE_CATEGORY_LABELS, PageCategory, UPLOAD_LIMITS, type Country, type PageRef } from "@chartermission/contracts";
+import { PAGE_CATEGORY_LABELS, PageCategory, UPLOAD_LIMITS, type AdminOrganisationRow, type Country, type PageRef } from "@chartermission/contracts";
 import { Avatar, Button, Icon } from "@chartermission/ui";
 import { Field, FormModal, SelectBox } from "@/components/ambassadors/modal";
 import { TextField, inputClasses } from "@/components/form-field";
@@ -23,17 +23,27 @@ function guessCategory(name: string): PageCategory {
  * "Create organisation" in the import: a live page with basic details that the team runs
  * (POST /admin/opportunities/organisations). Owned by the staff member creating it; the logo is
  * optional. On save the parent selects it for the row.
+ *
+ * With `organisation` it edits that page instead (PATCH /admin/opportunities/organisations/{id}),
+ * from Opportunities → Organisations.
  */
 export function CreateOrganisationDialog({
   name,
   countries,
+  organisation,
+  submitLabel,
   onCreated,
+  onUpdated,
   onClose,
 }: {
   /** Prefilled from the row's organisation. */
   name: string;
   countries: Country[];
-  onCreated: (page: PageRef) => void;
+  /** Edit this organisation instead of creating one. */
+  organisation?: AdminOrganisationRow;
+  submitLabel?: string;
+  onCreated?: (page: PageRef) => void;
+  onUpdated?: (organisation: AdminOrganisationRow) => void;
   onClose: () => void;
 }) {
   const t = useT();
@@ -43,7 +53,10 @@ export function CreateOrganisationDialog({
   const [logo, setLogo] = useState<{ id: string; preview: string } | null>(null);
   const [upload, setUpload] = useState<{ kind: "idle" } | { kind: "uploading"; progress: number } | { kind: "error"; text: string }>({ kind: "idle" });
   const fileRef = useRef<HTMLInputElement>(null);
-  const [category] = useState(() => guessCategory(name));
+  const [category] = useState(() => organisation?.category ?? guessCategory(name));
+  /** Editing: the logo the page already has was taken off. */
+  const [logoRemoved, setLogoRemoved] = useState(false);
+  const currentLogo = organisation && !logoRemoved ? organisation.logoUrl : null;
 
   useEffect(() => () => {
     if (logo) URL.revokeObjectURL(logo.preview);
@@ -73,13 +86,15 @@ export function CreateOrganisationDialog({
       city: text("city") || null,
       tagline: text("tagline") || null,
       about: text("about") || null,
-      logoFileId: logo?.id ?? null,
+      // Editing: leave the logo alone unless a new one was uploaded or the old one taken off.
+      logoFileId: logo ? logo.id : organisation && !logoRemoved ? undefined : null,
     };
     setBusy(true);
     setError(null);
     setFields({});
     try {
-      onCreated(await api<PageRef>("/admin/opportunities/organisations", { method: "POST", body }));
+      if (organisation) onUpdated?.(await api<AdminOrganisationRow>(`/admin/opportunities/organisations/${organisation.id}`, { method: "PATCH", body }));
+      else onCreated?.(await api<PageRef>("/admin/opportunities/organisations", { method: "POST", body }));
     } catch (e) {
       if (e instanceof ApiError && e.fields) setFields(e.fields);
       setError(errorMessage(e));
@@ -90,9 +105,13 @@ export function CreateOrganisationDialog({
   const uploading = upload.kind === "uploading";
   return (
     <FormModal
-      title={t("Create organisation")}
-      description="A page for the organisation, live straight away and run by the Charter Mission team. You can add more details later under Pages."
-      submitLabel="Create and use"
+      title={organisation ? t("Edit {name}", { name: organisation.name }) : t("Create organisation")}
+      description={
+        organisation
+          ? "Members see these details on the organisation’s page and on every opportunity posted as it."
+          : "A page for the organisation, live straight away and run by the Charter Mission team. You can add more details later under Organisations."
+      }
+      submitLabel={submitLabel ?? (organisation ? "Save changes" : "Create and use")}
       busy={busy || uploading}
       error={error}
       wide
@@ -100,7 +119,7 @@ export function CreateOrganisationDialog({
       onClose={onClose}
     >
       <div className="grid max-h-[62dvh] grid-cols-1 gap-4 overflow-y-auto pe-1 sm:grid-cols-2">
-        <TextField label="Name" name="name" required minLength={2} maxLength={80} defaultValue={name.slice(0, 80)} error={fields.name} dir="auto" />
+        <TextField label="Name" name="name" required minLength={2} maxLength={80} defaultValue={(organisation?.name ?? name).slice(0, 80)} error={fields.name} dir="auto" />
         <Field label="Kind of page" error={fields.category}>
           {(id, describedBy) => (
             <SelectBox
@@ -113,27 +132,27 @@ export function CreateOrganisationDialog({
             />
           )}
         </Field>
-        <TextField label="Website" name="website" inputMode="url" placeholder="https://" error={fields.website} hint="Optional" dir="ltr" />
+        <TextField label="Website" name="website" inputMode="url" placeholder="https://" defaultValue={organisation?.website ?? ""} error={fields.website} hint="Optional" dir="ltr" />
         <Field label="Country" hint="Optional" error={fields.countryCode}>
           {(id, describedBy) => (
-            <SelectBox id={id} name="countryCode" defaultValue="" describedBy={describedBy} invalid={!!fields.countryCode} options={[{ value: "", label: t("No country") }, ...countries.map((c) => ({ value: c.code, label: c.name }))]} />
+            <SelectBox id={id} name="countryCode" defaultValue={organisation?.countryCode ?? ""} describedBy={describedBy} invalid={!!fields.countryCode} options={[{ value: "", label: t("No country") }, ...countries.map((c) => ({ value: c.code, label: c.name }))]} />
           )}
         </Field>
-        <TextField label="City" name="city" maxLength={80} error={fields.city} hint="Optional" dir="auto" />
-        <TextField label="Tagline" name="tagline" maxLength={120} error={fields.tagline} hint="One line under the page name." dir="auto" />
+        <TextField label="City" name="city" maxLength={80} defaultValue={organisation?.city ?? ""} error={fields.city} hint="Optional" dir="auto" />
+        <TextField label="Tagline" name="tagline" maxLength={120} defaultValue={organisation?.tagline ?? ""} error={fields.tagline} hint="One line under the page name." dir="auto" />
         <div className="sm:col-span-2">
           <Field label="About" hint="Optional" error={fields.about}>
-            {(id, describedBy) => <textarea id={id} name="about" rows={3} maxLength={2000} aria-describedby={describedBy} className={inputClasses(!!fields.about, "h-auto resize-y py-2")} dir="auto" />}
+            {(id, describedBy) => <textarea id={id} name="about" rows={3} maxLength={2000} defaultValue={organisation?.about ?? ""} aria-describedby={describedBy} className={inputClasses(!!fields.about, "h-auto resize-y py-2")} dir="auto" />}
           </Field>
         </div>
         <div className="flex flex-col gap-1.5 sm:col-span-2">
           <span className="text-label text-ink">Logo</span>
           <div className="flex flex-wrap items-center gap-3">
-            {logo ? (
+            {logo || currentLogo ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={logo.preview} alt="" className="size-14 rounded-lg border border-line object-cover" />
+              <img src={logo?.preview ?? currentLogo!} alt="" className="size-14 rounded-lg border border-line object-cover" />
             ) : (
-              <Avatar name={name || "?"} size={56} tone="tint" className="rounded-lg" />
+              <Avatar name={organisation?.name || name || "?"} size={56} tone="tint" className="rounded-lg" />
             )}
             <div className="flex flex-col items-start gap-1">
               <div className="flex gap-2">
@@ -151,10 +170,18 @@ export function CreateOrganisationDialog({
                 />
                 <Button variant="secondary" size="small" disabled={busy || uploading} onClick={() => fileRef.current?.click()}>
                   <Icon name="image" size={14} />
-                  {uploading ? t("Uploading… {number}%", { number: Math.round(upload.progress * 100) }) : logo ? "Change logo" : "Upload a logo"}
+                  {uploading ? t("Uploading… {number}%", { number: Math.round(upload.progress * 100) }) : logo || currentLogo ? "Change logo" : "Upload a logo"}
                 </Button>
-                {logo && (
-                  <Button variant="ghost" size="small" disabled={busy || uploading} onClick={() => setLogo(null)}>
+                {(logo || currentLogo) && (
+                  <Button
+                    variant="ghost"
+                    size="small"
+                    disabled={busy || uploading}
+                    onClick={() => {
+                      setLogo(null);
+                      setLogoRemoved(true);
+                    }}
+                  >
                     Remove
                   </Button>
                 )}

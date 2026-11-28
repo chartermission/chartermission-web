@@ -26,7 +26,7 @@ async function Opportunities() {
   return <OpportunitiesConsole initial={data} />;
 }
 
-/** Every opportunity members post and staff import: close, reopen, remove; and the way into the import from text. */
+/** Every opportunity members post and staff import: edit, close, reopen, remove; and the way into the organisations and the import from text. */
 export default function OpportunitiesPage() {
   return (
     <>
@@ -34,10 +34,16 @@ export default function OpportunitiesPage() {
         title="Opportunities"
         description="Jobs, fellowships, grants and other openings members post, and the ones you bring in from WhatsApp groups and forums."
         actions={
-          <Link href="/opportunities/import" className={buttonClasses({ variant: "primary", size: "small" })}>
-            <Icon name="plus" size={16} />
-            Import from text
-          </Link>
+          <>
+            <Link href="/opportunities/organisations" className={buttonClasses({ variant: "secondary", size: "small" })}>
+              <Icon name="briefcase" size={16} />
+              Organisations
+            </Link>
+            <Link href="/opportunities/import" className={buttonClasses({ variant: "primary", size: "small" })}>
+              <Icon name="plus" size={16} />
+              Import from text
+            </Link>
+          </>
         }
       />
       <Suspense fallback={<SkeletonTable label="Loading opportunities" rows={6} />}>

@@ -2,8 +2,8 @@ import { z } from "zod";
 import { BulkIds } from "./admin-ops.js";
 import type { MemberRef, PageRef } from "./common.js";
 import { OpportunityType, RemoteMode } from "./listings.js";
-import { ApplicationStatus, type ApplicationView, type OpportunityInputParsed } from "./opportunities.js";
-import { PageInput } from "./pages.js";
+import { ApplicationStatus, type ApplicationView, type OpportunityInput, type OpportunityInputParsed } from "./opportunities.js";
+import { PageInput, type PageCategory, type PageStatus } from "./pages.js";
 
 /*
  * Opportunities in the admin console: every listing (members' and imported ones) with staff actions,
@@ -205,6 +205,87 @@ export const AdminOrganisationInput = PageInput.pick({
   logoFileId: true,
 });
 export type AdminOrganisationInput = z.infer<typeof AdminOrganisationInput>;
+
+/* ------------------------- Editing a listing ------------------------- */
+
+/**
+ * GET /admin/opportunities/{id}/edit (opportunity.manage): the whole listing, as the edit form needs
+ * it. Any listing that isn't deleted can be edited, whoever posted it and whatever its state.
+ */
+export type AdminOpportunityEdit = AdminOpportunityRow & {
+  summary: string;
+  description: string;
+  sectorId: string | null;
+  compensation: string | null;
+  moreInfoUrl: string | null;
+};
+
+/** The "post as" part of PATCH /admin/opportunities/{id}. */
+export const AdminOpportunityPostAs = z.object({
+  /**
+   * Imported listings only: the page the listing is posted as, one of GET /admin/opportunities/pages.
+   * Leave out to keep the page it has. Members' own listings keep their poster.
+   */
+  pageId: z.string().uuid().optional(),
+});
+export type AdminOpportunityPostAs = z.infer<typeof AdminOpportunityPostAs>;
+
+/**
+ * PATCH /admin/opportunities/{id} (opportunity.manage) → AdminOpportunityEdit. The whole listing each
+ * time, with the member form's rules (OpportunityInput; shareToFeed is ignored), plus `pageId` for
+ * imported listings. A deadline already in the past may stay as it is. Audited (opportunity.updated)
+ * with the names of the fields that changed.
+ */
+export type AdminOpportunityUpdate = OpportunityInput & AdminOpportunityPostAs;
+
+/* ------------------------- Organisations ------------------------- */
+
+/**
+ * GET /admin/opportunities/organisations (opportunity.manage): the organisation pages the team runs
+ * (pages.staff_managed, not official), A–Z, whatever their status, with how many listings each has.
+ */
+export type AdminOrganisationRow = {
+  id: string;
+  slug: string;
+  name: string;
+  tagline: string | null;
+  about: string | null;
+  category: PageCategory;
+  website: string | null;
+  countryCode: string | null;
+  city: string | null;
+  logoUrl: string | null;
+  verified: boolean;
+  status: PageStatus;
+  /** Listings posted as this page that aren't deleted, and the ones members can apply to now. */
+  listings: number;
+  openListings: number;
+  followers: number;
+  createdAt: string;
+};
+
+export type AdminOrganisations = { items: AdminOrganisationRow[] };
+
+/**
+ * PATCH /admin/opportunities/organisations/{id} (opportunity.manage) → AdminOrganisationRow. Any of
+ * the create form's fields. Two team-run pages can't share a name.
+ */
+export const AdminOrganisationUpdate = AdminOrganisationInput.partial().refine((v) => Object.keys(v).length > 0, "Nothing to change");
+export type AdminOrganisationUpdate = z.infer<typeof AdminOrganisationUpdate>;
+
+/**
+ * POST /admin/opportunities/organisations/{id}/move-listings (opportunity.manage) → { moved }. Every
+ * listing posted as this organisation is posted as `toPageId` instead (another page from
+ * GET /admin/opportunities/pages): how two pages for the same organisation are merged before the
+ * spare one is deleted.
+ */
+export const AdminOrganisationMoveInput = z.object({ toPageId: z.string().uuid() });
+export type AdminOrganisationMoveInput = z.infer<typeof AdminOrganisationMoveInput>;
+
+/*
+ * DELETE /admin/opportunities/organisations/{id} (opportunity.manage) → { ok }. Only an organisation
+ * with no listings left (move or remove them first); deletes the page with its posts and followers.
+ */
 
 /* ------------------------- Applications (imported listings) ------------------------- */
 

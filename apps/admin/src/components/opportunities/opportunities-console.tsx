@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   OPPORTUNITY_TYPE_LABELS,
   type AdminOpportunitiesPage,
@@ -132,6 +133,7 @@ function PostedBy({ row }: { row: AdminOpportunityRow }) {
 /** Opportunities (GET /admin/opportunities): every listing, with tabs, filters, row and batch actions. */
 export function OpportunitiesConsole({ initial }: { initial: AdminOpportunitiesPage }) {
   const t = useT();
+  const router = useRouter();
   const [data, setData] = useState(initial);
   const [filters, setFilters] = useState<Filters>(START);
   const [loading, setLoading] = useState(false);
@@ -381,17 +383,18 @@ export function OpportunitiesConsole({ initial }: { initial: AdminOpportunitiesP
                             Restore
                           </Button>
                         )}
-                        {live && (
-                          <RowMenu
-                            label={t("More actions for {title}", { title: row.title })}
-                            items={kinds.map((k) => ({
+                        <RowMenu
+                          label={t("More actions for {title}", { title: row.title })}
+                          items={[
+                            { label: t("Edit"), onSelect: () => router.push(`/opportunities/${row.id}/edit`) },
+                            ...(live ? kinds : []).map((k) => ({
                               label: t(ACTION_LABEL[k]),
                               danger: k === "remove",
                               disabled: busy,
                               onSelect: () => (k === "remove" ? setConfirm({ kind: "row", row }) : void act(row, k)),
-                            }))}
-                          />
-                        )}
+                            })),
+                          ]}
+                        />
                       </div>
                     </td>
                   </tr>

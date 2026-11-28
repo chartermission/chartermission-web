@@ -543,7 +543,7 @@ export class PagesService {
   }
 
   /** logoFileId / coverFileId must be the caller's own clean uploads of the right kind. */
-  private async assertFiles(userId: string, input: { logoFileId?: string | null; coverFileId?: string | null }) {
+  async assertFiles(userId: string, input: { logoFileId?: string | null; coverFileId?: string | null }) {
     const wanted = [
       { id: input.logoFileId, purpose: 'page_logo', field: 'logoFileId' },
       { id: input.coverFileId, purpose: 'page_cover', field: 'coverFileId' },
@@ -561,7 +561,7 @@ export class PagesService {
     }
   }
 
-  private async assertCountry(code: string | null | undefined) {
+  async assertCountry(code: string | null | undefined) {
     if (!code) return;
     const [country] = await this.db.select({ code: countries.code }).from(countries).where(eq(countries.code, code)).limit(1);
     if (!country) throw Errors.validation({ countryCode: 'Choose a country from the list' });

@@ -3,7 +3,16 @@ import type { Response } from 'express';
 import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import {
   ADMIN_APPLICATION_CSV_COLUMNS,
+  AdminOpportunityPostAs,
   OpportunityInput,
+  type AdminOpportunityEdit,
+  type AdminOrganisationMoveInput,
+  type AdminOrganisationRow,
+  type AdminOrganisations,
+  type AdminOrganisationUpdate,
+  type Ok,
+  type PageCategory,
+  type PageStatus,
   type AdminApplicationsExportQuery,
   type AdminApplicationsPage,
   type AdminApplicationsQuery,
@@ -29,16 +38,17 @@ import {
   type RemoteMode,
 } from '@chartermission/contracts';
 import { InjectDb, type Db } from '../db/db.module.js';
-import { countries, memberProfiles, opportunities, opportunityApplications, pages, sectors, users } from '../db/schema.js';
+import { countries, follows, memberProfiles, opportunities, opportunityApplications, pages, sectors, users } from '../db/schema.js';
 import { env } from '../config/env.js';
 import type { AuthContext } from '../core/auth-context.js';
-import { MembersService } from '../core/members.service.js';
+import { MembersService, mediaUrl } from '../core/members.service.js';
 import { PageRefsService } from '../core/page-refs.service.js';
 import { AuditService } from '../infra/audit.service.js';
 import { EventsService } from '../infra/events.service.js';
 import { PagesService } from '../pages/pages.service.js';
 import { csvCell } from '../admin/admin-audit.service.js';
 import { AppError, Errors } from '../common/errors.js';
+import { parseOrThrow } from '../common/validation.js';
 import { runEach } from '../common/bulk.js';
 import { checkCursor, decodeCursor, paginate } from '../common/cursor.js';
 import { likePrefix, tsKey, uuidOr404 } from '../moderation/util.js';
@@ -212,6 +222,59 @@ export class AdminOpportunitiesService {
     return view!;
   }
 
+  /* ------------------------------ Editing ------------------------------ */
+
+  private async listingRow(rawId: string): Promise<OpportunityRow> {
+    const id = uuidOr404(rawId, 'That opportunity');
+    const [row] = await this.db
+      .select()
+      .from(opportunities)
+      .where(and(eq(opportunities.id, id), isNull(opportunities.deletedAt)))
+      .limit(1);
+    if (!row) throw Errors.notFound('That opportunity');
+    return row;
+  }
+
+  private async editView(row: OpportunityRow): Promise<AdminOpportunityEdit> {
+    const [view] = await this.rows([row]);
+    return { ...view!, summary: row.summary, description: row.description, sectorId: row.sectorId, compensation: row.compensation, moreInfoUrl: row.moreInfoUrl };
+  }
+
+  /** GET /admin/opportunities/{id}/edit: the whole listing for the edit form. */
+  async forEdit(rawId: string): Promise<AdminOpportunityEdit> {
+    return this.editView(await this.listingRow(rawId));
+  }
+
+  /**
+   * PATCH /admin/opportunities/{id}: staff edit any listing (the member form's rules). Imported
+   * listings can also move to another page staff post as; members' own listings keep their poster.
+   * Audited with the names of the fields that changed.
+   */
+  async update(ctx: AuthContext, rawId: string, body: unknown, ip?: string): Promise<AdminOpportunityEdit> {
+    const row = await this.listingRow(rawId);
+    const { pageId } = parseOrThrow(AdminOpportunityPostAs, body);
+    const input = parseOrThrow(OpportunityInput, body);
+    let nextPageId: string | undefined;
+    if (pageId !== undefined && pageId !== row.pageId) {
+      if (row.source !== 'import') throw Errors.validation({ pageId: 'Only imported opportunities can be moved to another page' });
+      if (!(await this.postAsMap([pageId])).has(pageId)) throw Errors.validation({ pageId: 'Choose Charter Mission or an organisation page the team runs' });
+      nextPageId = pageId;
+    }
+    const { row: saved, changed } = await this.opportunities.updateListing(row, input, { pageId: nextPageId });
+    if (changed.length) {
+      await this.audit.record({
+        actorId: ctx.user.id,
+        action: 'opportunity.updated',
+        targetType: 'opportunity',
+        targetId: row.id,
+        before: nextPageId ? { pageId: row.pageId } : undefined,
+        after: { fields: changed, ...(nextPageId ? { pageId: nextPageId } : {}) },
+        ip,
+      });
+    }
+    return this.editView(saved);
+  }
+
   /* ------------------------------ Actions ------------------------------ */
 
   /** POST /admin/opportunities/{id}: close, reopen, remove (moderation state 'removed') or restore. */
@@ -326,6 +389,141 @@ export class AdminOpportunitiesService {
     });
     const refs = await this.pageRefs.refs([row.id]);
     return PageRefsService.toRef(refs.get(row.id)!);
+  }
+
+  /* ------------------------------ Organisations ------------------------------ */
+
+  /** A page the team runs for an organisation (staff_managed, not one of Charter Mission's own). */
+  private organisationCond(): SQL {
+    return and(eq(pages.staffManaged, true), eq(pages.official, false))!;
+  }
+
+  private async organisationRows(cond?: SQL): Promise<AdminOrganisationRow[]> {
+    const today = todayIso();
+    const list = await this.db
+      .select()
+      .from(pages)
+      .where(and(this.organisationCond(), cond))
+      .orderBy(sql`lower(${pages.name})`, asc(pages.id))
+      .limit(2000);
+    if (!list.length) return [];
+    const ids = list.map((p) => p.id);
+    const [listingRows, followerRows] = await Promise.all([
+      this.db
+        .select({
+          pageId: opportunities.pageId,
+          all: sql<number>`count(*)::int`,
+          open: sql<number>`count(*) filter (where ${opportunities.moderationState} = 'visible' and ${opportunities.status} = 'open' and (${opportunities.deadline} is null or ${opportunities.deadline} >= ${today}))::int`,
+        })
+        .from(opportunities)
+        .where(and(inArray(opportunities.pageId, ids), isNull(opportunities.deletedAt)))
+        .groupBy(opportunities.pageId),
+      this.db
+        .select({ pageId: follows.targetId, n: sql<number>`count(*)::int` })
+        .from(follows)
+        .where(and(eq(follows.targetType, 'page'), inArray(follows.targetId, ids)))
+        .groupBy(follows.targetId),
+    ]);
+    const listings = new Map(listingRows.map((r) => [r.pageId, r]));
+    const followers = new Map(followerRows.map((r) => [r.pageId, r.n]));
+    return list.map((p) => ({
+      id: p.id,
+      slug: p.slug,
+      name: p.name,
+      tagline: p.tagline,
+      about: p.about,
+      category: p.category as PageCategory,
+      website: p.website,
+      countryCode: p.countryCode,
+      city: p.city,
+      logoUrl: mediaUrl(p.logoFileId),
+      verified: !!p.verifiedAt,
+      status: p.status as PageStatus,
+      listings: listings.get(p.id)?.all ?? 0,
+      openListings: listings.get(p.id)?.open ?? 0,
+      followers: followers.get(p.id) ?? 0,
+      createdAt: p.createdAt.toISOString(),
+    }));
+  }
+
+  /** GET /admin/opportunities/organisations: the organisation pages the team runs, A–Z, with their listing counts. */
+  async organisations(): Promise<AdminOrganisations> {
+    return { items: await this.organisationRows() };
+  }
+
+  private async organisation(rawId: string): Promise<AdminOrganisationRow> {
+    const id = uuidOr404(rawId, 'That organisation');
+    const [row] = await this.organisationRows(eq(pages.id, id));
+    if (!row) throw Errors.notFound('That organisation');
+    return row;
+  }
+
+  /** PATCH /admin/opportunities/organisations/{id}: details and logo, with the create form's rules. */
+  async updateOrganisation(ctx: AuthContext, rawId: string, input: AdminOrganisationUpdate, ip?: string): Promise<AdminOrganisationRow> {
+    const before = await this.organisation(rawId);
+    if (input.name !== undefined && lower(input.name) !== lower(before.name)) {
+      const [same] = await this.db
+        .select({ name: pages.name })
+        .from(pages)
+        .where(and(or(eq(pages.official, true), eq(pages.staffManaged, true)), ne(pages.id, before.id), sql`lower(${pages.name}) = ${lower(input.name)}`))
+        .limit(1);
+      if (same) throw Errors.validation({ name: `There’s already a page called ${same.name}. Move this organisation’s opportunities to it instead.` }, `There’s already a page called ${same.name}`);
+    }
+    await this.pagesService.assertFiles(ctx.user.id, input);
+    await this.pagesService.assertCountry(input.countryCode);
+    await this.pagesService.save(before.id, this.pagesService.changes(input), undefined);
+    await this.audit.record({
+      actorId: ctx.user.id,
+      action: 'page.updated',
+      targetType: 'page',
+      targetId: before.id,
+      after: { fields: Object.keys(input), from: 'opportunity_organisations' },
+      ip,
+    });
+    return this.organisation(before.id);
+  }
+
+  /**
+   * POST /admin/opportunities/organisations/{id}/move-listings: every listing posted as this
+   * organisation is posted as another page staff post as (merging two pages for one organisation).
+   */
+  async moveOrganisationListings(ctx: AuthContext, rawId: string, input: AdminOrganisationMoveInput, ip?: string): Promise<{ moved: number }> {
+    const from = await this.organisation(rawId);
+    if (input.toPageId === from.id) throw Errors.validation({ toPageId: 'Choose a different page' });
+    if (!(await this.postAsMap([input.toPageId])).has(input.toPageId)) throw Errors.validation({ toPageId: 'Choose Charter Mission or a live organisation page the team runs' });
+    const moved = await this.db
+      .update(opportunities)
+      .set({ pageId: input.toPageId })
+      .where(and(eq(opportunities.pageId, from.id), isNull(opportunities.deletedAt)))
+      .returning({ id: opportunities.id });
+    await this.audit.record({
+      actorId: ctx.user.id,
+      action: 'opportunity.organisation_moved',
+      targetType: 'page',
+      targetId: from.id,
+      before: { pageId: from.id, name: from.name },
+      after: { pageId: input.toPageId, listings: moved.length },
+      ip,
+    });
+    return { moved: moved.length };
+  }
+
+  /** DELETE /admin/opportunities/organisations/{id}: an organisation with no listings left; removes its page, posts and followers. */
+  async removeOrganisation(ctx: AuthContext, rawId: string, ip?: string): Promise<Ok> {
+    const row = await this.organisation(rawId);
+    if (row.listings > 0) {
+      throw Errors.conflict(
+        row.listings === 1
+          ? `${row.name} still has 1 opportunity. Move it to another page or remove it first.`
+          : `${row.name} still has ${row.listings} opportunities. Move them to another page or remove them first.`,
+      );
+    }
+    await this.db.transaction(async (tx) => {
+      await tx.delete(follows).where(and(eq(follows.targetType, 'page'), eq(follows.targetId, row.id)));
+      await tx.delete(pages).where(eq(pages.id, row.id));
+    });
+    await this.audit.record({ actorId: ctx.user.id, action: 'page.deleted', targetType: 'page', targetId: row.id, before: { name: row.name, slug: row.slug, from: 'opportunity_organisations' }, ip });
+    return { ok: true };
   }
 
   /* ------------------------------ Import ------------------------------ */

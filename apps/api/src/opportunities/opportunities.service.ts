@@ -246,6 +246,20 @@ export class OpportunitiesService {
     return this.toDetail(user, next!);
   }
 
+  /**
+   * Staff edit from the admin console: the whole listing with the member form's rules (a deadline
+   * already past may stay), and optionally the page it is posted as. Callers check permissions and
+   * the page; returns the row and the names of the columns that changed.
+   */
+  async updateListing(row: OpportunityRow, input: OpportunityInputParsed, opts: { pageId?: string } = {}): Promise<{ row: OpportunityRow; changed: string[] }> {
+    await this.checkInput(input, row);
+    const next = { ...this.columns(input), ...(opts.pageId !== undefined ? { pageId: opts.pageId } : {}) };
+    const changed = (Object.keys(next) as (keyof typeof next)[]).filter((key) => (next[key] ?? null) !== (row[key] ?? null));
+    if (!changed.length) return { row, changed };
+    const [saved] = await this.db.update(opportunities).set(next).where(eq(opportunities.id, row.id)).returning();
+    return { row: saved!, changed };
+  }
+
   /** POST /opportunities/{id}/close and /reopen */
   async setOpen(user: AuthUser, id: string, open: boolean): Promise<OpportunityDetail> {
     const row = await this.ownRow(user, id);
