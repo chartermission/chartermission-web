@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { createMember, createTestApp, s, type TestApp } from '../helpers.js';
 import { block, createPost, follow, insertPost } from './social-helpers.js';
 
@@ -69,6 +69,25 @@ describe('Feed and topic pages', () => {
     const since = encodeURIComponent(new Date(Date.now() - 2 * 3600_000).toISOString());
     const pill = await viewer.get(`/feed/new?tab=following&country=SC&since=${since}`).expect(200);
     expect(pill.body.count).toBe(2);
+  });
+
+  it('new-posts pill: the newest post on screen does not count as new, even with microsecond timestamps', async () => {
+    const viewer = await createMember(t, { countryCode: 'ST' });
+    const author = await createMember(t);
+    const older = await insertPost(t, author.id, 'Older post', { countryCode: 'ST', createdAt: new Date(Date.now() - 7200_000) });
+    const shown = await insertPost(t, author.id, 'Newest on screen', { countryCode: 'ST' });
+    // Postgres keeps microseconds; the API sends createdAt with milliseconds only.
+    await t.db.update(s.posts).set({ createdAt: sql`${s.posts.createdAt} + interval '345 microseconds'` }).where(eq(s.posts.id, shown.id));
+    const feed = await viewer.get('/feed?tab=latest&country=ST').expect(200);
+    expect(ids(feed.body)).toEqual([shown.id, older.id]);
+    const since = encodeURIComponent(feed.body.items[0].createdAt);
+    expect((await viewer.get(`/feed/new?tab=latest&country=ST&since=${since}`).expect(200)).body.count).toBe(0);
+    expect((await viewer.get(`/feed?tab=latest&country=ST&since=${since}`).expect(200)).body.items).toHaveLength(0);
+
+    const a = await insertPost(t, author.id, 'New one', { countryCode: 'ST' });
+    const b = await insertPost(t, author.id, 'New two', { countryCode: 'ST', createdAt: new Date(Date.now() + 1000) });
+    expect((await viewer.get(`/feed/new?tab=latest&country=ST&since=${since}`).expect(200)).body.count).toBe(2);
+    expect(ids((await viewer.get(`/feed?tab=latest&country=ST&since=${since}`).expect(200)).body)).toEqual([b.id, a.id]);
   });
 
   it('For you moves posts the member has already seen below ones they have not', async () => {

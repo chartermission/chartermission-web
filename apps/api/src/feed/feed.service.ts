@@ -190,7 +190,10 @@ export class FeedService {
       ...filters,
       sql`(${posts.authorId} <> ${viewer.id} or ${posts.pageId} is not null)`,
       sql`${posts.status} = 'published'`,
-      sql`${posts.createdAt} > ${q.since}::timestamptz`,
+      // Strictly after `since` at millisecond precision: clients send times from PostView.createdAt
+      // (toISOString, ms) while the column keeps microseconds, so a plain `>` counted the newest post
+      // already on screen as new (the pill never cleared and opened just that one post).
+      sql`${posts.createdAt} >= date_trunc('milliseconds', ${q.since}::timestamptz) + interval '1 millisecond'`,
     ];
     if (q.tab === 'following') conds.push(this.followingSql(viewer.id));
     if (q.tab === 'for_you') conds.push(sql`${posts.createdAt} > now() - make_interval(days => ${FOR_YOU_DAYS}::int)`);
