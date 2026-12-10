@@ -97,6 +97,8 @@ export const MemberRef = z.object({
   official: z.boolean(),
   /** Ambassador programme badge, when they hold one. */
   badge: MemberBadge.nullable().optional(),
+  /** Competition honours on the photo: gold frame (Member of the Month) and gold ring (certificate path). */
+  honours: z.object({ goldFrame: z.boolean(), goldRing: z.boolean() }).optional(),
 });
 export type MemberRef = z.infer<typeof MemberRef>;
 

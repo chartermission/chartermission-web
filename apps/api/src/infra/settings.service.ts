@@ -4,6 +4,8 @@ import { InjectDb, type Db } from '../db/db.module.js';
 import { platformSettings } from '../db/schema.js';
 import {
   CHAPTER_POSTS_DEFAULTS,
+  COMPETITION_DEFAULTS,
+  type CompetitionSettings,
   LEARNING_ACCESS_DEFAULTS,
   PAGES_SETTINGS_DEFAULTS,
   type ChapterPostsSettings,
@@ -45,6 +47,8 @@ export const SETTING_DEFAULTS = {
    */
   claude_content: { approval: 'after' as 'after' | 'before' },
   /** Groups: who can create one (contracts GroupsSettings) and how many one member may own. */
+  /** Statuses and competition (CM-MP-002): every number, edited in Competition → Configurator. */
+  competition: COMPETITION_DEFAULTS as CompetitionSettings,
   groups: { whoCanCreate: 'everyone' as 'everyone' | 'verified' | 'staff', maxOwnedPerMember: 10 },
 };
 

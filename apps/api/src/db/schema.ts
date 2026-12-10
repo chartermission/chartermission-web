@@ -285,6 +285,9 @@ export const memberProfiles = pgTable(
     /** Home feed visits (GET /home/welcome): the current visit and the one before it. */
     homeSeenAt: ts('home_seen_at'),
     homePrevSeenAt: ts('home_prev_seen_at'),
+    /** Competition: the one chapter the member ranks in (chapter board, Chapter Cup). Also followed. */
+    homeChapterId: uuid('home_chapter_id').references((): AnyPgColumn => chapters.id, { onDelete: 'set null' }),
+    homeChapterSetAt: ts('home_chapter_set_at'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1351,6 +1354,8 @@ export const eventRegistrations = pgTable(
     promotedAt: ts('promoted_at'),
     cancelledAt: ts('cancelled_at'),
     attendedAt: ts('attended_at'),
+    /** How attendance was recorded: 'host' (marked by the host) or 'click' (joined online / checked in). */
+    attendedVia: text('attended_via'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -2940,6 +2945,8 @@ export const referrals = pgTable(
     kind: text('kind').notNull().default('member'),
     /** The chapter's or event's slug. */
     targetSlug: text('target_slug'),
+    /** Competition: the invitee met the activation rules (profile, first post); the inviter's second award. */
+    activatedAt: ts('activated_at'),
     createdAt: createdAt(),
   },
   (t) => [
@@ -3236,5 +3243,227 @@ export const mcpActions = pgTable(
     index('mcp_actions_grant_idx').on(t.grantId, t.createdAt),
     /** Content calendar: the Claude activity for a post or draft. */
     index('mcp_actions_target_idx').on(t.targetType, t.targetId),
+  ],
+);
+
+
+/* ======================= Statuses and competition (CM-MP-002, migration 0044) ======================= */
+
+/**
+ * Points ledger. Append-only: a reversal is a new row with negative points and reversal_of set
+ * (the original gets reversed_at). dedupe_key stops the same thing scoring twice
+ * ("post:<id>", "visit:<day>", "react:<postId>:<reactorId>"). day is the member's
+ * competition day in settings.timeZone.
+ */
+export const pointEntries = pgTable(
+  'point_entries',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    action: text('action').notNull(),
+    board: text('board').notNull(),
+    points: integer('points').notNull(),
+    /** What the rule would have given before the daily cap. */
+    requested: integer('requested').notNull(),
+    capped: boolean('capped').notNull().default(false),
+    dedupeKey: text('dedupe_key').notNull(),
+    subjectType: text('subject_type'),
+    subjectId: text('subject_id'),
+    /** Short human reason shown in the points history. */
+    reason: text('reason').notNull().default(''),
+    day: date('day').notNull(),
+    /** Snapshot of the member's home chapter and country when earned (chapter / country boards). */
+    chapterId: uuid('chapter_id'),
+    countryCode: text('country_code'),
+    reversalOf: uuid('reversal_of'),
+    reversedAt: ts('reversed_at'),
+    reversalReason: text('reversal_reason'),
+    actorId: uuid('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('point_entries_dedupe_uq').on(t.userId, t.action, t.dedupeKey).where(sql`${t.reversalOf} is null`),
+    index('point_entries_user_idx').on(t.userId, t.createdAt),
+    index('point_entries_day_idx').on(t.day, t.board),
+    index('point_entries_chapter_day_idx').on(t.chapterId, t.day),
+    index('point_entries_country_day_idx').on(t.countryCode, t.day),
+    index('point_entries_subject_idx').on(t.subjectType, t.subjectId),
+    check('point_entries_board_ck', sql`${t.board} in ('presence','contributors','referrers','learners')`),
+  ],
+);
+
+/** Running totals per member (rebuilt from the ledger by CompetitionService.rebuildStats). */
+export const memberStats = pgTable('member_stats', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  totalPoints: integer('total_points').notNull().default(0),
+  levelKey: text('level_key').notNull().default('newcomer'),
+  currentStreak: integer('current_streak').notNull().default(0),
+  longestStreak: integer('longest_streak').notNull().default(0),
+  lastActiveDay: date('last_active_day'),
+  /** Level reached at which the ambassador invitation was sent (once). */
+  ambassadorInvitedAt: ts('ambassador_invited_at'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** A week or month of competition. Months are locked on the 1st, reviewed, then published. */
+export const competitionPeriods = pgTable(
+  'competition_periods',
+  {
+    id: id(),
+    kind: text('kind').notNull(),
+    /** "2027-03" or "2027-W09" (ISO week of the start day). */
+    periodKey: text('period_key').notNull(),
+    startDay: date('start_day').notNull(),
+    endDay: date('end_day').notNull(),
+    status: text('status').notNull().default('in_review'),
+    lockedAt: ts('locked_at'),
+    reviewUntil: ts('review_until'),
+    publishedAt: ts('published_at'),
+    publishedBy: uuid('published_by').references(() => users.id, { onDelete: 'set null' }),
+    participants: integer('participants').notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex('competition_periods_key_uq').on(t.kind, t.periodKey),
+    check('competition_periods_kind_ck', sql`${t.kind} in ('week','month')`),
+    check('competition_periods_status_ck', sql`${t.status} in ('in_review','published')`),
+  ],
+);
+
+/** Locked standings: one row per period, board, scope and member. scope_id '' for Africa. */
+export const competitionResults = pgTable(
+  'competition_results',
+  {
+    periodId: uuid('period_id')
+      .notNull()
+      .references(() => competitionPeriods.id, { onDelete: 'cascade' }),
+    board: text('board').notNull(),
+    scope: text('scope').notNull(),
+    scopeId: text('scope_id').notNull().default(''),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    rank: integer('rank').notNull(),
+    points: integer('points').notNull(),
+    tier: text('tier'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.periodId, t.board, t.scope, t.scopeId, t.userId] }),
+    index('competition_results_rank_idx').on(t.periodId, t.board, t.scope, t.scopeId, t.rank),
+    index('competition_results_user_idx').on(t.userId),
+  ],
+);
+
+/** Chapter Cup: chapters ranked by average points per active member, per month. */
+export const chapterCupResults = pgTable(
+  'chapter_cup_results',
+  {
+    periodId: uuid('period_id')
+      .notNull()
+      .references(() => competitionPeriods.id, { onDelete: 'cascade' }),
+    chapterId: uuid('chapter_id')
+      .notNull()
+      .references(() => chapters.id, { onDelete: 'cascade' }),
+    activeMembers: integer('active_members').notNull(),
+    totalPoints: integer('total_points').notNull(),
+    avgPoints: integer('avg_points_x100').notNull(),
+    rank: integer('rank').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.periodId, t.chapterId] })],
+);
+
+/**
+ * Statuses with a period: Top Voice, Chapter Top Voice, Member of the Month, tier badges, gold frame / ring,
+ * search highlight, Chapter Cup. ends_at null = permanent stamp. Revoked rows stay for the record.
+ */
+export const statusAwards = pgTable(
+  'status_awards',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    label: text('label').notNull(),
+    periodKey: text('period_key'),
+    chapterId: uuid('chapter_id').references(() => chapters.id, { onDelete: 'set null' }),
+    startsAt: ts('starts_at').notNull().defaultNow(),
+    endsAt: ts('ends_at'),
+    revokedAt: ts('revoked_at'),
+    revokedBy: uuid('revoked_by').references(() => users.id, { onDelete: 'set null' }),
+    revokeReason: text('revoke_reason'),
+    grantedBy: uuid('granted_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('status_awards_user_idx').on(t.userId, t.startsAt),
+    uniqueIndex('status_awards_once_uq')
+      .on(t.userId, t.kind, t.periodKey, sql`coalesce(${t.chapterId}::text, '')`)
+      .where(sql`${t.revokedAt} is null and ${t.periodKey} is not null`),
+    check(
+      'status_awards_kind_ck',
+      sql`${t.kind} in ('top_voice','chapter_top_voice','member_of_month','podium','tier_badge','gold_frame','gold_ring','search_highlight','chapter_cup')`,
+    ),
+  ],
+);
+
+/** Fair-play review: things the team looks at before a month is published. */
+export const fairPlayFlags = pgTable(
+  'fair_play_flags',
+  {
+    id: id(),
+    periodId: uuid('period_id')
+      .notNull()
+      .references(() => competitionPeriods.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    detail: text('detail').notNull(),
+    status: text('status').notNull().default('open'),
+    note: text('note'),
+    decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
+    decidedAt: ts('decided_at'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('fair_play_flags_period_idx').on(t.periodId, t.status),
+    uniqueIndex('fair_play_flags_auto_uq').on(t.periodId, t.userId, t.kind).where(sql`${t.kind} <> 'manual'`),
+    check('fair_play_flags_kind_ck', sql`${t.kind} in ('spike','manual','unverified_winner','duplicate')`),
+    check('fair_play_flags_status_ck', sql`${t.status} in ('open','cleared','actioned')`),
+  ],
+);
+
+/** A member's one appeal against a reversal (point_entries row with reversal_of set). */
+export const pointAppeals = pgTable(
+  'point_appeals',
+  {
+    id: id(),
+    entryId: uuid('entry_id')
+      .notNull()
+      .unique()
+      .references(() => pointEntries.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    statement: text('statement').notNull(),
+    status: text('status').notNull().default('pending'),
+    note: text('note'),
+    decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
+    decidedAt: ts('decided_at'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index('point_appeals_status_idx').on(t.status, t.createdAt),
+    check('point_appeals_status_ck', sql`${t.status} in ('pending','upheld','overturned')`),
   ],
 );
