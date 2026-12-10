@@ -11,6 +11,9 @@ import { pop } from "@/components/motion";
 import { ConfirmDialog } from "@/components/social/confirm-dialog";
 import { ShareToFeedDialog, canShareToFeed } from "./share-to-feed-dialog";
 import { toast } from "@/components/social/toast";
+import { errorMessage } from "@/components/social/error-message";
+import { sendCheckIn } from "@/components/competition/check-in";
+import type { EventCheckIn } from "@/components/competition/format";
 import { api } from "@/lib/api/client";
 import { goingLabel } from "./event-meta";
 import { WhenBlock } from "./event-sections";
@@ -101,8 +104,65 @@ function Notice({ tone, icon, title, children }: { tone: "success" | "warning" |
   );
 }
 
+/** The viewer's check-in window, when the API sends it (EventViewerState.checkIn); missing = closed. */
+function checkInOf(event: EventDetail): EventCheckIn | null {
+  return event.viewer.checkIn ?? null;
+}
+
+/**
+ * In-person self check-in ("I'm here") while the event is open, and the attended state after.
+ * Online events record attendance from the Join button instead (JoinBlock).
+ */
+function CheckInBlock({ event, onAttended }: { event: EventDetail; onAttended: () => void }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const checkIn = checkInOf(event);
+  const status = event.viewer.status;
+  if (status === "attended") {
+    return event.past ? null : (
+      <Notice tone="success" icon="verified" title={t("Attendance recorded")}>
+        {t("Thanks for coming. It counts towards your Learners points.")}
+      </Notice>
+    );
+  }
+  if (!checkIn?.open || checkIn.mode !== "here" || status !== "registered") return null;
+
+  async function hereNow() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await sendCheckIn(event.id);
+      if (result.attended) {
+        onAttended();
+        toast.success(result.points > 0 ? t("Attendance recorded: +{points} points", { points: result.points }) : t("Attendance recorded"));
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Button block variant="accent" onClick={hereNow} disabled={busy} aria-busy={busy || undefined}>
+        <Icon name="map-pin" size={18} />
+        {busy ? t("Checking in…") : t("I’m here")}
+      </Button>
+      {error ? (
+        <p role="alert" className="text-xs text-error">
+          {error}
+        </p>
+      ) : (
+        <p className="text-xs text-secondary">{t("At the event? Check in to record your attendance.")}</p>
+      )}
+    </div>
+  );
+}
+
 /** Online join: the button only when the API returned joinUrl; otherwise when it will appear. */
-function JoinBlock({ event, isIn }: { event: EventDetail; isIn: boolean }) {
+function JoinBlock({ event, isIn, onAttended }: { event: EventDetail; isIn: boolean; onAttended: () => void }) {
   const moment = useLocalMoment();
   if (!event.online || event.past || event.cancelledAt) return null;
   if (event.online.joinUrl && !isIn && event.viewer.canManage) {
@@ -118,8 +178,20 @@ function JoinBlock({ event, isIn }: { event: EventDetail; isIn: boolean }) {
     );
   }
   if (event.online.joinUrl) {
+    const checkIn = checkInOf(event);
+    // Clicking Join while the event is open records attendance. The link opens at once (no
+    // preventDefault); the check-in is sent alongside with keepalive and never holds it up.
+    const recordJoin =
+      checkIn?.open && (checkIn.mode === "join" || checkIn.joinChecksIn) && event.viewer.status === "registered"
+        ? () => {
+            sendCheckIn(event.id).then(
+              (result) => result.attended && onAttended(),
+              () => undefined,
+            );
+          }
+        : undefined;
     return (
-      <a href={event.online.joinUrl} target="_blank" rel="noopener noreferrer" className={buttonClasses({ variant: "accent", block: true })}>
+      <a href={event.online.joinUrl} target="_blank" rel="noopener noreferrer" onClick={recordJoin} className={buttonClasses({ variant: "accent", block: true })}>
         <Icon name="video" size={18} />
         Join on {event.online.platform}
         <span className="sr-only">(opens in a new tab)</span>
@@ -167,6 +239,11 @@ export function RegistrationPanel({ event: initial, inviterHandle }: { event: Ev
   const isIn = status === "registered" || status === "attended";
   const started = Date.parse(event.startsAt) <= now;
   const publicState = event.status === "published" || event.status === "archived";
+
+  function markAttended() {
+    setEvent((current) => ({ ...current, viewer: { ...current.viewer, status: "attended" } }));
+    setAnnouncement(t("Attendance recorded"));
+  }
 
   function apply(result: RegistrationResult) {
     setEvent((current) => ({ ...current, ...result.event, viewer: { ...result.event.viewer, status: result.status, waitlistPosition: result.waitlistPosition } }));
@@ -258,6 +335,8 @@ export function RegistrationPanel({ event: initial, inviterHandle }: { event: Ev
         {event.deadline && Date.parse(event.deadline) < now ? t("Registration closed on {moment}.", { moment: moment(event.deadline, event.timezone) }) : "Registration for this event has closed."}
       </Notice>
     );
+  } else if (status === "attended") {
+    body = null;
   } else if (status === "registered") {
     body = (
       <Notice tone="success" icon="check" title="You’re registered">
@@ -312,7 +391,8 @@ export function RegistrationPanel({ event: initial, inviterHandle }: { event: Ev
       <CapacityBar event={event} />
       <div className="flex flex-col gap-3">
         {body}
-        <JoinBlock event={event} isIn={isIn} />
+        <CheckInBlock event={event} onAttended={markAttended} />
+        <JoinBlock event={event} isIn={isIn} onAttended={markAttended} />
         {canCancel && (
           <button type="button" onClick={() => setConfirming(true)} className="self-start text-sm font-medium text-secondary hover:text-error hover:underline">
             {status === "waitlisted" ? "Leave the waitlist" : "Cancel registration"}

@@ -20,6 +20,7 @@ import { AnalyticsService } from '../infra/analytics.service.js';
 import { MailService } from '../infra/mail.service.js';
 import { webUrl } from '../infra/mail-layout.js';
 import { QueueService } from '../infra/queue.service.js';
+import { EventsService } from '../infra/events.service.js';
 import { SettingsService } from '../infra/settings.service.js';
 import { MediaService } from '../media/media.service.js';
 import { PostsService } from '../posts/posts.service.js';
@@ -186,6 +187,7 @@ export class ExamCertificatesService implements OnModuleInit {
     private readonly mail: MailService,
     private readonly analytics: AnalyticsService,
     private readonly notifyService: NotifyService,
+    private readonly events: EventsService,
   ) {}
 
   onModuleInit() {
@@ -532,6 +534,10 @@ export class ExamCertificatesService implements OnModuleInit {
       } else {
         await this.db.update(examCertificates).set({ status: 'issued', nextTryAt: null }).where(eq(examCertificates.id, row.id));
       }
+      // Competition: the certificate scores once (dedupe key cert:<examId>), whichever branch issued it.
+      await this.events
+        .emit({ type: 'exam.certificate_issued', certificateId: row.id, examId: row.examId, userId: row.userId })
+        .catch((err: unknown) => this.logger.warn(`Certificate ${row.id}: points not queued: ${String(err)}`));
       await this.share(row);
     } catch (err) {
       this.logger.warn(`Certificate ${row.id}: ${String(err)}`);

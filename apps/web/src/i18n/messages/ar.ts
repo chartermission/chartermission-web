@@ -99,6 +99,7 @@ export const ar: Localized = {
     exams: "الاختبارات",
     chapters: "الفروع",
     groups: "المجموعات",
+    leaderboard: "لوحة الصدارة",
     ambassadors: "السفراء",
     pages: "الصفحات",
     saved: "المحفوظات",

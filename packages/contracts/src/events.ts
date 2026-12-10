@@ -242,6 +242,13 @@ export const EventViewerState = z.object({
   canManage: z.boolean(),
   /** The viewer bookmarked the event (bookmarks targetType "event"). */
   saved: z.boolean(),
+  /**
+   * Automatic attendance (event detail only; POST /events/:id/check-in). open: the viewer holds a seat
+   * and the event is in its check-in window now. mode: "join" = online (call check-in when they click
+   * Join), "here" = in person or hybrid (show an "I'm here" button), null = no self check-in.
+   * joinChecksIn: clicking Join also checks in (online, and hybrid events' online side).
+   */
+  checkIn: z.object({ open: z.boolean(), mode: z.enum(["join", "here"]).nullable(), joinChecksIn: z.boolean() }).optional(),
 });
 export type EventViewerState = z.infer<typeof EventViewerState>;
 

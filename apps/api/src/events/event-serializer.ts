@@ -20,6 +20,8 @@ import { MembersService, mediaUrl } from '../core/members.service.js';
 import { decrypt } from '../common/crypto.js';
 import { canManage, canSee, type EventRow, type EventViewer } from './event-access.js';
 import { nextInSeries } from './event-util.js';
+import { SettingsService } from '../infra/settings.service.js';
+import { checkInState } from '../competition/earning.events.js';
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
@@ -58,6 +60,7 @@ export class EventSerializer {
   constructor(
     @InjectDb() private readonly db: Db,
     private readonly members: MembersService,
+    private readonly settings: SettingsService,
   ) {}
 
   private async batch(rows: EventRow[], viewer: EventViewer | undefined, extraMemberIds: string[] = []): Promise<Batch> {
@@ -227,6 +230,8 @@ export class EventSerializer {
       speakerRows.map((s) => s.memberId).filter((x): x is string => !!x),
     );
     const base = this.summary(row, viewer, b, now);
+    // Automatic attendance (competition settings.attendance): whether to check in on Join / "I'm here".
+    base.viewer.checkIn = checkInState(row, base.viewer.status, await this.settings.get('competition'), now);
     const manage = base.viewer.canManage;
     const past = base.past;
 

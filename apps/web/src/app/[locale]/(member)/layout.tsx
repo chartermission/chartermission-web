@@ -10,6 +10,8 @@ import { ShareHost } from "@/components/social/share-out";
 import { VideoTrimHost } from "@/components/video/video-trim";
 import { InstallBanner } from "@/components/pwa/install-banner";
 import { ExamInviteClaim } from "@/components/exams/exam-invite";
+import { HomeChapterPrompt } from "@/components/competition/home-chapter";
+import type { HomeChapterState } from "@/components/competition/format";
 
 /**
  * Reads the session, so it streams in behind the boundary while the page shell renders: the top
@@ -25,9 +27,11 @@ async function ViewerChrome() {
         <ShareHost inviterHandle={null} />
       </>
     );
-  const [unread, unreadMessages] = await Promise.all([
+  const [unread, unreadMessages, homeChapter] = await Promise.all([
     apiGet<UnreadCount>("/notifications/unread-count").catch(() => ({ unread: 0 })),
     apiGet<MessagesUnread>("/messages/unread").catch((): MessagesUnread => ({ unread: 0, requests: 0 })),
+    // Competition: members choose a home chapter; asked here until they do (or put it off for the visit).
+    viewer.onboarding.completed && !viewer.needsPolicyReaccept && (viewer.status === "active" || viewer.status === "unverified") ? apiGet<HomeChapterState>("/me/home-chapter").catch(() => null) : null,
   ]);
   const account = {
     email: viewer.email,
@@ -53,6 +57,7 @@ async function ViewerChrome() {
       <SendInMessageHost />
       <ShareHost inviterHandle={viewer.handle} />
       <InviteHost inviterHandle={viewer.handle} />
+      {homeChapter?.required && !homeChapter.homeChapter && <HomeChapterPrompt initial={homeChapter} homeCountry={viewer.countryCode} />}
     </>
   );
 }

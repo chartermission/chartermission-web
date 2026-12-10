@@ -610,6 +610,19 @@ export type WeeklyTop = z.infer<typeof WeeklyTop>;
 export const HomeChapterInput = z.object({ chapterId: z.string().uuid() });
 export type HomeChapterInput = z.infer<typeof HomeChapterInput>;
 
+export const HomeChapterRef = z.object({ id: z.string().uuid(), slug: z.string(), name: z.string() });
+export type HomeChapterRef = z.infer<typeof HomeChapterRef>;
+
+/** GET /me/home-chapter, PUT /me/home-chapter, PUT /admin/competition/members/:userId/home-chapter */
+export const MyHomeChapter = z.object({
+  homeChapter: HomeChapterRef.nullable(),
+  /** The member must choose one (settings.homeChapter.required) and hasn't yet. */
+  required: z.boolean(),
+  /** When the member may change it again (changeCooldownDays); null = now. */
+  canChangeAt: z.string().nullable(),
+});
+export type MyHomeChapter = z.infer<typeof MyHomeChapter>;
+
 /** POST /events/:id/check-in */
 export const EventCheckInResult = z.object({ attended: z.boolean(), attendedAt: z.string().nullable(), points: z.number().int() });
 export type EventCheckInResult = z.infer<typeof EventCheckInResult>;
@@ -734,3 +747,36 @@ export const AdminMemberPoints = z.object({
   history: PointsHistory,
 });
 export type AdminMemberPoints = z.infer<typeof AdminMemberPoints>;
+
+/* ------------------------------------------------------------------ admin API: inputs and queries */
+
+/** GET /admin/competition/periods?kind= */
+export const AdminPeriodsQuery = z.object({ kind: z.enum(["week", "month"]).optional() });
+export type AdminPeriodsQuery = z.infer<typeof AdminPeriodsQuery>;
+
+/** POST /admin/competition/periods/lock — lock a finished week or month now. */
+export const LockPeriodInput = z.object({
+  kind: z.enum(["week", "month"]),
+  periodKey: z.string().regex(/^\d{4}-(W\d{2}|\d{2})$/, "Use a week such as 2027-W03 or a month such as 2027-03"),
+});
+export type LockPeriodInput = z.infer<typeof LockPeriodInput>;
+
+/** POST /admin/competition/periods/:id/publish — force publishes while fair-play flags are still open. */
+export const PublishPeriodInput = z.object({ force: z.boolean().default(false) });
+export type PublishPeriodInput = z.infer<typeof PublishPeriodInput>;
+
+/** GET /admin/competition/appeals?status= */
+export const AdminPointsAppealsQuery = z.object({ status: z.enum(["pending", "upheld", "overturned"]).optional() });
+export type AdminPointsAppealsQuery = z.infer<typeof AdminPointsAppealsQuery>;
+
+/** GET /admin/competition/statuses?kind=&active=&userId= */
+export const AdminStatusesQuery = z.object({
+  kind: StatusAwardKind.optional(),
+  active: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
+  userId: z.string().uuid().optional(),
+});
+export type AdminStatusesQuery = z.infer<typeof AdminStatusesQuery>;
+
+/** GET /admin/competition/members/:idOrHandle?cursor= */
+export const AdminMemberPointsQuery = z.object({ cursor: z.string().optional(), board: PointsBoard.optional() });
+export type AdminMemberPointsQuery = z.infer<typeof AdminMemberPointsQuery>;

@@ -9,6 +9,7 @@ import { PageColumns } from "@/components/page-columns";
 import { getClientViewer } from "@/components/social/data";
 import { absoluteDate, monthLabel } from "@/components/social/format";
 import { MemberAvatar } from "@/components/social/post-parts";
+import { ProfileStatuses } from "@/components/competition/profile-statuses";
 import { ActivityCarousel } from "@/components/profile/activity-carousel";
 import { SectionRail } from "@/components/social/section-nav";
 import { EmptyState, LoadingStatus, PanelSkeleton } from "@/components/social/skeletons";
@@ -250,6 +251,11 @@ async function ProfileMain(props: Props) {
               {member.badge && <RoleBadgePill badge={member.badge} />}
               <ProfileBadgeList badges={member.badges} />
             </div>
+          )}
+          {!preview && !member.staff && !member.official && (
+            <Suspense fallback={null}>
+              <ProfileStatuses handle={member.handle} self={isSelf} />
+            </Suspense>
           )}
           {viewer && !isSelf && !preview && !member.relationship.blocked && <ProfileViewBeacon handle={member.handle} />}
           <ul className="flex flex-wrap items-center gap-x-4 gap-y-1">

@@ -102,6 +102,7 @@ export const en = {
     exams: "Exams",
     chapters: "Chapters",
     groups: "Groups",
+    leaderboard: "Leaderboard",
     ambassadors: "Ambassadors",
     pages: "Pages",
     saved: "Saved",

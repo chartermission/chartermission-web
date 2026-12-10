@@ -85,6 +85,10 @@ export function MemberDetailPanel({
             {primary.label}
           </Button>
           <RowMenu label={t("More actions for {name}", { name: row.name })} items={menu} align="start" />
+          <Link href={`/competition/members?member=${encodeURIComponent(row.handle)}`} className="ms-auto inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+            <Icon name="chart" size={16} />
+            Competition points
+          </Link>
         </div>
 
         <MemberChips row={row} />

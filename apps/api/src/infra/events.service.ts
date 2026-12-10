@@ -26,6 +26,19 @@ export type DomainEvent =
   | { type: 'upload.rejected'; fileId: string; ownerId: string }
   | { type: 'trending.updated'; tags: string[] }
   | { type: 'answer.accepted'; postId: string; commentId: string; commentAuthorId: string; actorId: string }
+  /** The question's author un-marked the best answer (competition: its helpful-answer points go back). */
+  | { type: 'answer.cleared'; postId: string; commentId: string; actorId: string }
+  /** Soft-deleted by its author, a moderator or a group's moderator (competition reverses its points). */
+  | { type: 'post.deleted'; postId: string; authorId: string; actorId: string | null }
+  | { type: 'comment.deleted'; commentId: string; postId: string; authorId: string; actorId: string }
+  | { type: 'reaction.removed'; targetType: 'post' | 'comment'; targetId: string; userId: string }
+  /** The member changed their profile (competition: an invited member may now count as activated). */
+  | { type: 'profile.updated'; userId: string; percent: number }
+  /** Event registrations (competition): cancelled before the start, and attendance marked or un-marked. */
+  | { type: 'event.registration_cancelled'; eventId: string; userId: string }
+  | { type: 'event.attendance_changed'; eventId: string; userId: string; attended: boolean; via: 'host' | 'click' }
+  /** Charter Center issued an exam certificate (first issue only; replacements don't emit). */
+  | { type: 'exam.certificate_issued'; certificateId: string; examId: string; userId: string }
   | { type: 'help.offered'; postId: string; authorId: string; helperId: string }
   | { type: 'scheduled.published'; draftId: string; postId: string; authorId: string }
   | { type: 'scheduled.failed'; draftId: string; authorId: string; reason: string }

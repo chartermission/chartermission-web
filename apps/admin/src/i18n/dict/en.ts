@@ -154,4 +154,15 @@ export const en: Dict = {
   "{name} still has {count} opportunities. Move them to another page or remove them first; then the organisation can be deleted.": { one: "{name} still has {count} opportunity. Move it to another page or remove it first; then the organisation can be deleted.", other: "{name} still has {count} opportunities. Move them to another page or remove them first; then the organisation can be deleted." },
   "{count} members have applied in Charter Mission. Adding a link stops new applications here; the ones already sent are kept.": { one: "{count} member has applied in Charter Mission. Adding a link stops new applications here; the one already sent is kept.", other: "{count} members have applied in Charter Mission. Adding a link stops new applications here; the ones already sent are kept." },
   "Recurring event: {count} dates": { one: "Recurring event: {count} date", other: "Recurring event: {count} dates" },
+  // Competition (statuses, leaderboards, monthly review)
+  "Longest: {count} days": { one: "Longest: {count} day", other: "Longest: {count} days" },
+  "{count} days": { one: "{count} day", other: "{count} days" },
+  "{count} fields to fix.": { one: "{count} field to fix.", other: "{count} fields to fix." },
+  "{count} flags are open. Clear or action each one before publishing.": { one: "{count} flag is open. Clear or action it before publishing.", other: "{count} flags are open. Clear or action each one before publishing." },
+  "{count} flags are still open. Members they concern keep their rank and statuses as they are now.": { one: "{count} flag is still open. The member it concerns keeps their rank and statuses as they are now.", other: "{count} flags are still open. Members they concern keep their rank and statuses as they are now." },
+  "{count} members haven’t chosen a home chapter yet, so they don’t count on chapter boards or in the Chapter Cup.": { one: "{count} member hasn’t chosen a home chapter yet, so they don’t count on chapter boards or in the Chapter Cup.", other: "{count} members haven’t chosen a home chapter yet, so they don’t count on chapter boards or in the Chapter Cup." },
+  "{count} members ranked": { one: "{count} member ranked", other: "{count} members ranked" },
+  "{count} periods are waiting for review. Clear or action their flags, then publish the results.": { one: "{count} period is waiting for review. Clear or action its flags, then publish the results.", other: "{count} periods are waiting for review. Clear or action their flags, then publish the results." },
+  "{count} periods in review": { one: "{count} period in review", other: "{count} periods in review" },
+  "{count} points cut by the daily cap": { one: "{count} point cut by the daily cap", other: "{count} points cut by the daily cap" },
 };

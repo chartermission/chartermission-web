@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, Header, HttpCode, Param, Post, Put, Req, Res } from '@nestjs/common';
+import { Controller, Delete, Get, Header, HttpCode, Logger, Param, Post, Put, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { desc, eq } from 'drizzle-orm';
 import {
@@ -51,6 +51,8 @@ import { MfaService } from './mfa.service.js';
 import { AccountService } from './account.service.js';
 import { EmailChangeService } from './email-change.service.js';
 import { OnboardingService } from './onboarding.service.js';
+import { PointsService } from '../competition/points.service.js';
+import { HomeChapterService } from '../competition/home-chapter.service.js';
 
 const OK: Ok = { ok: true };
 
@@ -216,10 +218,14 @@ export class AuthController {
 /** The signed-in account (spec 6.2 Account). Suspended and deactivated accounts can still read /me. */
 @Controller('me')
 export class AccountController {
+  private readonly logger = new Logger('Account');
+
   constructor(
     private readonly account: AccountService,
     private readonly onboarding: OnboardingService,
     private readonly emailChange: EmailChangeService,
+    private readonly points: PointsService,
+    private readonly homeChapters: HomeChapterService,
   ) {}
 
   @Post('email')
@@ -247,8 +253,16 @@ export class AccountController {
   @Get()
   @Access('session')
   @AllowPendingMfa()
-  me(@Auth() ctx: AuthContext): Promise<SessionUser> {
-    return this.account.me(ctx);
+  async me(@Auth() ctx: AuthContext): Promise<SessionUser> {
+    const me = await this.account.me(ctx);
+    if (ctx.session.audience !== 'member' || ctx.via) return me;
+    // The member app loads /me on every page: count today's visit (competition daily visit and
+    // streak). Off the request path; at most one write per member per day.
+    if (ctx.user.status === 'active') {
+      void this.points.recordVisit(ctx.user.id).catch((err: unknown) => this.logger.warn(`Daily visit for ${ctx.user.id}: ${String(err)}`));
+    }
+    const home = await this.homeChapters.get(ctx.user.id);
+    return { ...me, homeChapter: home.homeChapter, homeChapterRequired: home.required };
   }
 
   @Put('locale')

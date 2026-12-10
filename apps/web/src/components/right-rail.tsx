@@ -4,6 +4,7 @@ import type { EventSummary, Page, SuggestedMember, TrendingResponse } from "@cha
 import { Panel } from "@chartermission/ui";
 import { apiGet, getViewer } from "@/lib/api/server";
 import { getTaxonomies } from "@/lib/taxonomies";
+import { CompetitionWidgets } from "./competition/home-widgets";
 import { RailEventList } from "./events/rail-events";
 import { SuggestionList } from "./network/suggestion-list";
 import { PanelSkeleton } from "./social/skeletons";
@@ -131,10 +132,11 @@ export function SiteFooter() {
   );
 }
 
-/** Right column: trending topics, people you may know, upcoming events, footer. */
-export function RightRail() {
+/** Right column: trending topics, people you may know, upcoming events, footer. On home, the competition cards lead. */
+export function RightRail({ home = false }: { home?: boolean }) {
   return (
     <aside aria-label="Trending and suggestions" className="flex w-80 shrink-0 flex-col gap-4">
+      {home && <CompetitionWidgets />}
       <Suspense fallback={<PanelSkeleton className="h-[420px]" lines={5} />}>
         <Trending />
       </Suspense>

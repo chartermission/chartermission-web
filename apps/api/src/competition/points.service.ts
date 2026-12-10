@@ -4,6 +4,7 @@ import type { CompetitionSettings, Level, PointsBoard, RuledAction } from '@char
 import { InjectDb, type Db } from '../db/db.module.js';
 import { memberProfiles, memberStats, pointEntries, users } from '../db/schema.js';
 import { SettingsService } from '../infra/settings.service.js';
+import { teamSql } from './team.js';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -98,7 +99,7 @@ export class PointsService {
       return await this.db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`points:${userId}`}))`);
         const [member] = await tx
-          .select({ isStaff: users.isStaff, status: users.status, chapterId: memberProfiles.homeChapterId, countryCode: memberProfiles.countryCode })
+          .select({ isStaff: sql<boolean>`${teamSql('users')}`, status: users.status, chapterId: memberProfiles.homeChapterId, countryCode: memberProfiles.countryCode })
           .from(users)
           .leftJoin(memberProfiles, eq(memberProfiles.userId, users.id))
           .where(eq(users.id, userId))

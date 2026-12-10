@@ -219,7 +219,7 @@ async function FeedWelcome({ searchParams }: { searchParams: SearchParams }) {
 /** Home feed — Figma "Web / Home feed" (node 8:84). */
 export default function FeedPage({ searchParams }: PageProps<"/[locale]/feed">) {
   return (
-    <PageColumns left={<LeftRail />} right={<RightRail />}>
+    <PageColumns left={<LeftRail />} right={<RightRail home />}>
       <h1 className="sr-only">Home feed</h1>
       <Suspense fallback={null}>
         <FeedWelcome searchParams={searchParams} />

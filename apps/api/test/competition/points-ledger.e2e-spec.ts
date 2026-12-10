@@ -55,4 +55,11 @@ describe('Points ledger (CM-MP-002)', () => {
     await t.db.update(s.users).set({ isStaff: true }).where(eq(s.users.id, staff.id));
     expect((await points.award(staff.id, 'post', { dedupeKey: 'p', reason: 'Post' })).granted).toBe(0);
   });
+
+  it('treats any admin-console role as Team, even without the staff flag', async () => {
+    const admin = await createMember(t, { roles: ['platform_admin'] });
+    expect((await points.award(admin.id, 'post', { dedupeKey: 'p', reason: 'Post' })).granted).toBe(0);
+    const host = await createMember(t, { roles: ['event_host'] });
+    expect((await points.award(host.id, 'post', { dedupeKey: 'p', reason: 'Post' })).granted).toBe(5);
+  });
 });

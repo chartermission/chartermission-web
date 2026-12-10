@@ -1,12 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
-import type { HostRegistrationsQuery, Page, RegistrationResult, RegistrationStatus, RegistrationView } from '@chartermission/contracts';
+import type { EventCheckInResult, HostRegistrationsQuery, Page, RegistrationResult, RegistrationStatus, RegistrationView } from '@chartermission/contracts';
 import { InjectDb, type Db } from '../db/db.module.js';
 import type { Tx } from '../db/client.js';
 import { eventRegistrations, events, memberProfiles } from '../db/schema.js';
 import type { AuthUser } from '../core/auth-context.js';
 import { MembersService } from '../core/members.service.js';
 import { AnalyticsService } from '../infra/analytics.service.js';
+import { EventsService } from '../infra/events.service.js';
+import { PointsService } from '../competition/points.service.js';
+import { awardRepeatable, checkInRules, livePoints } from '../competition/earning.events.js';
 import { Errors } from '../common/errors.js';
 import { decodeCursor, encodeCursor } from '../common/cursor.js';
 import { EventAccess, type EventRow } from './event-access.js';
@@ -28,6 +31,8 @@ export class RegistrationsService {
     private readonly messages: EventMessages,
     private readonly analytics: AnalyticsService,
     private readonly members: MembersService,
+    private readonly events: EventsService,
+    private readonly points: PointsService,
   ) {}
 
   private async lock(tx: Tx, id: string): Promise<EventRow> {
@@ -108,7 +113,55 @@ export class RegistrationsService {
       return ev.cancelledAt ? [] : this.promote(tx, ev.id);
     });
     for (const userId of promoted) await this.messages.emit({ type: 'evt.promoted', eventId: found.id, userId });
+    await this.events.emit({ type: 'event.registration_cancelled', eventId: found.id, userId: user.id });
     return this.result(found.id, viewer);
+  }
+
+  /**
+   * POST /events/:id/check-in — automatic attendance (settings.attendance): Join on an online event,
+   * "I'm here" in person (hybrid: either), for a member holding a seat, from opensMinutesBefore the
+   * start to closesMinutesAfter the end. Idempotent: a second call returns the same result.
+   */
+  async checkIn(user: AuthUser, id: string): Promise<EventCheckInResult> {
+    const viewer = await this.access.viewer(user);
+    const found = await this.access.visible(id, viewer);
+    if (found.status !== 'published' || found.registrationMode !== 'internal') throw closed('This event has no check-in');
+    if (found.cancelledAt) throw closed('This event was cancelled');
+    const cfg = await this.points.config();
+    const rules = checkInRules(found, cfg);
+    if (!rules.mode && !rules.joinChecksIn) throw closed('This event has no self check-in');
+    const [reg] = await this.db
+      .select()
+      .from(eventRegistrations)
+      .where(and(eq(eventRegistrations.eventId, found.id), eq(eventRegistrations.userId, user.id)))
+      .limit(1);
+    if (!reg || (reg.status !== 'registered' && reg.status !== 'attended')) throw Errors.conflict('Only members holding a seat can check in');
+    const now = new Date();
+    if (reg.status !== 'attended') {
+      if (now < rules.opensAt) throw closed(`Check-in opens ${cfg.attendance.opensMinutesBefore} minutes before the event starts`);
+      if (now > rules.closesAt) throw closed('Check-in for this event has closed');
+    }
+    let attendedAt = reg.attendedAt;
+    if (reg.status !== 'attended') {
+      const [updated] = await this.db
+        .update(eventRegistrations)
+        .set({ status: 'attended', attendedAt: now, attendedVia: 'click' })
+        .where(and(eq(eventRegistrations.id, reg.id), eq(eventRegistrations.status, 'registered')))
+        .returning();
+      attendedAt = updated?.attendedAt ?? attendedAt;
+      // Awarded here so the result can show the points; the event handler then finds them already given.
+      await awardRepeatable(this.db, this.points, user.id, 'event_attend', `attend:${found.id}`, {
+        reason: `Attended “${found.title}”`,
+        subjectType: 'event',
+        subjectId: found.id,
+      });
+      if (updated) await this.events.emit({ type: 'event.attendance_changed', eventId: found.id, userId: user.id, attended: true, via: 'click' });
+    }
+    return {
+      attended: true,
+      attendedAt: attendedAt?.toISOString() ?? now.toISOString(),
+      points: await livePoints(this.db, user.id, 'event_attend', `attend:${found.id}`),
+    };
   }
 
   /**
@@ -220,9 +273,16 @@ export class RegistrationsService {
     if (reg.status !== 'registered' && reg.status !== 'attended') throw Errors.conflict('Only members holding a seat can be marked as attended');
     const [updated] = await this.db
       .update(eventRegistrations)
-      .set(attended ? { status: 'attended', attendedAt: reg.attendedAt ?? new Date() } : { status: 'registered', attendedAt: null })
+      .set(
+        attended
+          ? { status: 'attended', attendedAt: reg.attendedAt ?? new Date(), attendedVia: reg.attendedVia ?? 'host' }
+          : { status: 'registered', attendedAt: null, attendedVia: null },
+      )
       .where(eq(eventRegistrations.id, reg.id))
       .returning();
+    if ((reg.status === 'attended') !== attended) {
+      await this.events.emit({ type: 'event.attendance_changed', eventId: row.id, userId, attended, via: 'host' });
+    }
     const member = await this.members.ref(userId);
     if (!member) throw Errors.notFound('Member');
     return {
