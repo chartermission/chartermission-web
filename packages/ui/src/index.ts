@@ -2,7 +2,7 @@ export { cn } from "./cn";
 export { Icon, iconNames, type IconName, type IconProps } from "./icons";
 export { Logo, LogoMark } from "./components/logo";
 export { Button, buttonClasses, type ButtonProps, type ButtonVariant, type ButtonSize } from "./components/button";
-export { Avatar, initials, type AvatarSize, type AvatarTone } from "./components/avatar";
+export { Avatar, initials, type AvatarHonours, type AvatarSize, type AvatarTone } from "./components/avatar";
 export { Chip, chipClasses, type ChipTone } from "./components/chip";
 export { NavItem } from "./components/nav-item";
 export { Panel, Divider } from "./components/surface";

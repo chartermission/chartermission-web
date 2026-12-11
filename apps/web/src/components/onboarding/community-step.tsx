@@ -7,6 +7,7 @@ import { Avatar, Button, Icon, cn, VerifiedBadge } from "@chartermission/ui";
 import { api, isApiError } from "@/lib/api/client";
 import { RestrictedPrompt, VerifyPrompt } from "@/components/account/verify-prompt";
 import { ChapterPicker } from "@/components/chapters/chapter-picker";
+import { HomeChapterField } from "@/components/competition/home-chapter";
 import { T } from "@/i18n/client";
 
 type ConnectState = "idle" | "sending" | "sent";
@@ -161,6 +162,12 @@ export function CommunityStep({
             placeholder="No chapters chosen yet."
           />
         )}
+        <HomeChapterField
+          homeCountry={countryCode}
+          onChosen={(chapterId) => {
+            if (!followedChapterIds.includes(chapterId)) onChange({ followedChapterIds: [...followedChapterIds, chapterId] });
+          }}
+        />
       </section>
     </div>
   );

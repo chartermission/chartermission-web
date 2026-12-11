@@ -101,6 +101,10 @@ export const CATEGORY_OF: Record<
   follower_milestone: 'follows',
   connection_post: 'connections',
   comment_on_followed_post: 'comments',
+  competition_results: 'always',
+  competition_status: 'always',
+  points_appeal_decided: 'always',
+  competition_verify_invite: 'always',
 };
 
 export interface NotifyInput {

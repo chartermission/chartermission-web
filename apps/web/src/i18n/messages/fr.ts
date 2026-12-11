@@ -99,6 +99,7 @@ export const fr: Localized = {
     exams: "Examens",
     chapters: "Sections pays",
     groups: "Groupes",
+    leaderboard: "Classement",
     ambassadors: "Ambassadeurs",
     pages: "Pages",
     saved: "Enregistrés",

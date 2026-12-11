@@ -73,13 +73,15 @@ export class ReactionsService {
 
   /** DELETE /reactions: remove the viewer's reaction (kind ignored). */
   async remove(user: AuthUser, input: ReactionInput): Promise<ReactionState> {
-    await this.db.transaction(async (tx) => {
+    const removed = await this.db.transaction(async (tx) => {
       const [deleted] = await tx
         .delete(reactions)
         .where(this.key(input.targetType, input.targetId, user.id))
         .returning({ kind: reactions.kind });
       if (deleted) await this.adjust(tx, input.targetType, input.targetId, deleted.kind as ReactionKind, -1);
+      return !!deleted;
     });
+    if (removed) await this.events.emit({ type: 'reaction.removed', targetType: input.targetType, targetId: input.targetId, userId: user.id });
     return this.state(user.id, input.targetType, input.targetId);
   }
 

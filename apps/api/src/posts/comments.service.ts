@@ -251,6 +251,7 @@ export class CommentsService {
           .where(eq(comments.id, comment.parentId));
       }
     });
+    await this.events.emit({ type: 'comment.deleted', commentId: id, postId: comment.postId, authorId: comment.authorId, actorId: user.id });
     if (comment.authorId !== user.id) {
       await this.audit.record({
         actorId: user.id,

@@ -414,14 +414,14 @@ export class PostsService implements OnModuleInit {
       await this.findVisible(user, id);
       throw Errors.forbidden(post.pageId ? 'Only the page’s admins can delete this post' : 'Only the author can delete this post');
     }
-    await this.softDelete(post);
+    await this.softDelete(post, undefined, user.id);
     if (!owner) {
       await this.audit.record({ actorId: user.id, action: 'post.delete', targetType: 'post', targetId: id, before: { authorId: post.authorId }, ip });
     }
   }
 
   /** Soft delete (spec 5.2): hashtag, repost and group post counts are recounted (never decremented, so they can't drift). */
-  private async softDelete(post: PostRow, groupNote?: { by: string; note: string | null }) {
+  private async softDelete(post: PostRow, groupNote?: { by: string; note: string | null }, actorId: string | null = null) {
     const id = post.id;
     await this.db.transaction(async (tx) => {
       await tx
@@ -439,6 +439,7 @@ export class PostsService implements OnModuleInit {
       if (post.repostOfId) await recountReposts(tx, post.repostOfId);
       await syncGroupPostStats(tx, post.groupId);
     });
+    await this.events.emit({ type: 'post.deleted', postId: id, authorId: post.authorId, actorId: groupNote?.by ?? actorId });
   }
 
   /**
@@ -536,6 +537,7 @@ export class PostsService implements OnModuleInit {
     if (post.type !== 'question') throw Errors.conflict('Only questions have answers to accept');
     if (post.authorId !== user.id) throw Errors.forbidden('Only the person who asked can choose the best answer');
     await this.db.update(posts).set({ acceptedCommentId: null }).where(eq(posts.id, postId));
+    if (post.acceptedCommentId) await this.events.emit({ type: 'answer.cleared', postId, commentId: post.acceptedCommentId, actorId: user.id });
     return this.serializer.one(postId, user);
   }
 

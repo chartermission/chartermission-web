@@ -131,6 +131,15 @@ export const NotificationType = z.enum([
   "connection_post",
   /** Someone commented on a post you commented on (grouped per post per day). Icon message. */
   "comment_on_followed_post",
+  /* Statuses and competition (CM-MP-002). Always sent: about the member's own standing. href /competition. */
+  /** Monthly results are published: your rank and tier for the month. Icon trending. */
+  "competition_results",
+  /** You were awarded a status (Top Voice, Member of the Month, Top 10 …). Icon check. */
+  "competition_status",
+  /** Your appeal against a points reversal was decided (upheld: points restored). Icon check or alert. */
+  "points_appeal_decided",
+  /** You are in last week's Top N but not yet verified: apply in Settings → Verification. Icon shield. */
+  "competition_verify_invite",
 ]);
 export type NotificationType = z.infer<typeof NotificationType>;
 

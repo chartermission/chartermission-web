@@ -16,6 +16,7 @@ import { absoluteDateTime, relativeTime } from "./format";
 import { memberHref, postAnalyticsHref, postHref } from "./links";
 import { postTypeAccent, postTypeMeta } from "./post-types/meta";
 import { RichText } from "./rich-text";
+import { honoursLabel } from "@/components/competition/honours";
 
 /** Name with verified tick and staff badge. */
 export function AuthorName({ member, className, href }: { member: MemberRef; className?: string; /** For posts published as a page. */ href?: string }) {
@@ -51,12 +52,15 @@ export function MemberAvatar({
   link = false,
   className,
 }: {
-  member: Pick<MemberRef, "name" | "avatarUrl" | "tone"> & { handle?: string | null };
+  member: Pick<MemberRef, "name" | "avatarUrl" | "tone" | "honours"> & { handle?: string | null };
   size?: 24 | 32 | 40 | 56 | 96;
   link?: boolean;
   className?: string;
 }) {
-  const avatar = <Avatar name={member.name} src={member.avatarUrl ?? undefined} tone={member.tone} size={size} />;
+  const t = useT();
+  const avatar = (
+    <Avatar name={member.name} src={member.avatarUrl ?? undefined} tone={member.tone} size={size} honours={member.honours} honoursLabel={honoursLabel(t, member.honours)} />
+  );
   if (!link || !member.handle) return avatar;
   return (
     <ProfileLink href={memberHref(member.handle)} className={className}>

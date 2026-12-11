@@ -113,6 +113,29 @@ In production staff set it up on their first sign-in. Members can turn on the sa
   (`moreDiasporaChapters()`), each with a hashtag, an About text and a landmark photo behind its cover
   (`apps/api/src/db/chapter-photos.ts`, Unsplash, photographer credited on the cover). Admins can change a chapter's photo.
 
+### Statuses and competition (CM-MP-002)
+
+Points (MP), levels, streaks, leaderboards, monthly tiers, Top Voice, Chapter Cup, fair play and appeals, for the
+Founding Season 2027. Code: `apps/api/src/competition`, contracts `packages/contracts/src/competition.ts`.
+
+- **Every number is in the console**: Competition → Configurator (permission `competition.manage`: Platform Admins and
+  Super Admins). It is stored as one platform setting (`competition`), so changes apply at once and are audited.
+  After changing level thresholds, press **Recalculate levels**.
+- **Ledger**: `point_entries` is append-only. Each row has a reason the member sees (`/points`); a reversal is a
+  negative twin row, and members can appeal it once. Team accounts (the staff flag, or any admin-console role) never
+  earn and never rank.
+- **Earning** (`earning.events.ts`): daily visit and streaks (on `GET /me`), posts, comments, reactions received (one per
+  member per post), helpful answers, events (registering, attending, hosting), exam certificates and invites (signed up,
+  then activated). Deleting or removing content takes its points back.
+- **Attendance is automatic**: clicking Join on an online event while it is open, or "I'm here" at an in-person one.
+- **Home chapter**: every member picks one (prompted on the member site); it decides the chapter board and the Chapter Cup.
+- **Monthly cycle** (`cycle.service.ts`, every 15 minutes): weeks lock and publish on their own; months lock on the 1st,
+  go to **Monthly review** with fair-play flags, and are published from the console (or automatically, if enabled).
+  Publishing awards the statuses and tells members their tier.
+- Member pages: `/leaderboard`, `/points`, `/competition` (how it works), `/competition/results`.
+- Not in this batch: prize pools and credits, and the Africa Awards. Lesson and course points wait for Charter Center's
+  completion API (`EarningEvents.awardLearning` is ready for it).
+
 ### Exams
 
 Multiple-choice exams members take on Charter Mission, built in the admin console (Exams, permission `exam.manage`:

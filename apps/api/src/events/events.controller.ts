@@ -23,6 +23,7 @@ import {
   type EventHostOptions,
   type EventsCalendar,
   type EventSummary,
+  type EventCheckInResult,
   type Page,
   type RegistrationResult,
   type RegistrationView,
@@ -145,6 +146,14 @@ export class EventsController {
   @Access('verified')
   cancelRegistration(@Auth() ctx: AuthContext, @UuidParam('id') id: string): Promise<RegistrationResult> {
     return this.registrations.cancelMine(ctx.user, id);
+  }
+
+  /** Automatic attendance: Join (online) or "I'm here" (in person) while the event is open. */
+  @Post('events/:id/check-in')
+  @HttpCode(200)
+  @Access('member')
+  checkIn(@Auth() ctx: AuthContext, @UuidParam('id') id: string): Promise<EventCheckInResult> {
+    return this.registrations.checkIn(ctx.user, id);
   }
 
   @Get('events/:id/registrations')

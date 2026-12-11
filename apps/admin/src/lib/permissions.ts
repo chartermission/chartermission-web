@@ -43,6 +43,8 @@ export const PERM = {
   groupsManage: "groups.manage",
   /** Opportunities: import from pasted text (via a CSV), post as Charter Mission pages, close/reopen/remove any. Platform Admin and above. */
   opportunityManage: "opportunity.manage",
+  /** Statuses and competition: configurator, leaderboards, monthly review, appeals, statuses, points. Platform Admin and above. */
+  competitionManage: "competition.manage",
 } as const;
 
 export type ConsoleViewer = Pick<SessionUser, "id" | "name" | "handle" | "avatarUrl" | "tone" | "roles" | "permissions">;
@@ -87,6 +89,7 @@ export type NavKey =
   | "verification"
   | "referrals"
   | "badges"
+  | "competition"
   | "pages"
   | "groups"
   | "opportunities"
@@ -125,6 +128,7 @@ export const CONSOLE_NAV: ConsoleNavItem[] = [
   { key: "verification", href: "/verification", label: "Verification", icon: "verified", permission: PERM.membersManage },
   { key: "referrals", href: "/referrals", label: "Referrals", icon: "user-plus", permission: PERM.membersManage },
   { key: "badges", href: "/badges", label: "Badges", icon: "verified", permission: PERM.badgesManage },
+  { key: "competition", href: "/competition", label: "Competition", icon: "chart", permission: PERM.competitionManage },
   { key: "pages", href: "/pages", label: "Pages", icon: "building", permission: PERM.pagesManage },
   { key: "groups", href: "/groups", label: "Groups", icon: "users", permission: PERM.moderationView },
   { key: "opportunities", href: "/opportunities", label: "Opportunities", icon: "briefcase", permission: PERM.opportunityManage },

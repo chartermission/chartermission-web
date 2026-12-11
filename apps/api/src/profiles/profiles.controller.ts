@@ -37,6 +37,7 @@ import { ConnectionsService } from './connections.service.js';
 import { FollowsService } from './follows.service.js';
 import { BlocksService } from './blocks.service.js';
 import { ProfileViewsService } from './profile-views.service.js';
+import { EventsService } from '../infra/events.service.js';
 import { isUuid } from './taxonomy.service.js';
 
 const OK: Ok = { ok: true };
@@ -53,6 +54,7 @@ export class ProfilesController {
     private readonly profiles: ProfilesService,
     private readonly directory: DirectoryService,
     private readonly suggestions: SuggestionsService,
+    private readonly events: EventsService,
   ) {}
 
   @Get('members')
@@ -86,8 +88,11 @@ export class ProfilesController {
 
   @Patch('me/profile')
   @Access('member')
-  update(@Auth() ctx: AuthContext, @ZBody(UpdateProfileInput) input: UpdateProfileInput): Promise<OwnProfile> {
-    return this.profiles.update(ctx.user.id, input);
+  async update(@Auth() ctx: AuthContext, @ZBody(UpdateProfileInput) input: UpdateProfileInput): Promise<OwnProfile> {
+    const profile = await this.profiles.update(ctx.user.id, input);
+    // Competition: an invited member may now count as activated (profile completeness).
+    await this.events.emit({ type: 'profile.updated', userId: ctx.user.id, percent: profile.completeness.percent });
+    return profile;
   }
 
   @Get('me/handle-availability')

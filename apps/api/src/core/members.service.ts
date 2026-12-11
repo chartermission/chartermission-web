@@ -4,6 +4,7 @@ import type { AvatarTone, MemberBadge, MemberRef } from '@chartermission/contrac
 import { InjectDb, type Db } from '../db/db.module.js';
 import { ambassadorLeads, chapters, countries, memberProfiles, roles, userRoles, users } from '../db/schema.js';
 import { env } from '../config/env.js';
+import { loadHonours } from '../competition/honours.js';
 
 /** Public URL for a stored file, served by the media endpoint (permission-checked there). */
 /**
@@ -56,7 +57,8 @@ export class MembersService {
       .from(users)
       .innerJoin(memberProfiles, eq(memberProfiles.userId, users.id))
       .where(inArray(users.id, unique));
-    const badges = await this.badges(rows.filter((r) => r.status !== 'deleted' && r.status !== 'deletion_pending').map((r) => r.id));
+    const live = rows.filter((r) => r.status !== 'deleted' && r.status !== 'deletion_pending').map((r) => r.id);
+    const [badges, honours] = await Promise.all([this.badges(live), loadHonours(this.db, live)]);
     for (const r of rows) {
       const gone = r.status === 'deleted' || r.status === 'deletion_pending';
       map.set(r.id, {
@@ -70,6 +72,8 @@ export class MembersService {
         staff: r.isStaff,
         official: !gone && r.isOfficial,
         badge: gone ? null : (badges.get(r.id) ?? null),
+        // Competition honours (gold frame / ring) only when the member holds one.
+        ...(!gone && honours.has(r.id) ? { honours: honours.get(r.id)! } : {}),
       });
     }
     return map;

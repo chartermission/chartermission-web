@@ -309,6 +309,13 @@
       "when": 1795842760992,
       "tag": "0043_recurring_events",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796909204512,
+      "tag": "0044_competition",
+      "breakpoints": true
     }
   ]
 }

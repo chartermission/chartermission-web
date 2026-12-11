@@ -36,6 +36,7 @@ import { ServicesModule } from './services/services.module.js';
 import { OAuthModule } from './oauth/oauth.module.js';
 import { ContentCalendarModule } from './content-calendar/content-calendar.module.js';
 import { GroupsModule } from './groups/groups.module.js';
+import { CompetitionModule } from './competition/competition.module.js';
 
 @Module({
   imports: [
@@ -62,6 +63,7 @@ import { GroupsModule } from './groups/groups.module.js';
     OpportunitiesModule,
     PagesModule,
     GroupsModule,
+    CompetitionModule,
     PeopleModule,
     MessagesModule,
     AnnouncementsModule,

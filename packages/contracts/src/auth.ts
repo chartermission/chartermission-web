@@ -200,6 +200,10 @@ export const SessionUser = z.object({
   adminConsoleUrl: z.string().nullable(),
   /** Interface language the member chose (Settings); null follows the browser. */
   locale: Locale.nullable(),
+  /** Competition: the chapter the member ranks in (GET/PUT /me/home-chapter). */
+  homeChapter: z.object({ id: z.string().uuid(), slug: z.string(), name: z.string() }).nullable().optional(),
+  /** True while the member still has to choose a home chapter (ask them on sign-in). */
+  homeChapterRequired: z.boolean().optional(),
 });
 export type SessionUser = z.infer<typeof SessionUser>;
 
